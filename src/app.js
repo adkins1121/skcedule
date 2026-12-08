@@ -16,7 +16,10 @@ import { loadCalendar, publicEvent } from './resolve.js';
 import { buildIcs } from './ics.js';
 import { buildPlan, planText, planSundays, nextPlanSunday } from './plan.js';
 import { localDate, addDays, weekdayOf } from './time.js';
-import { mailEnabled, requestSubscription, tokenInfo, confirmSubscription, unsubscribe } from './mail.js';
+import {
+  mailEnabled, requestSubscription, tokenInfo, confirmSubscription, unsubscribe, normalizeEmail,
+  linkEmailInfo, saveLinkEmail, removeLinkEmail, confirmLinkEmail, sendCalendarLinks,
+} from './mail.js';
 
 const KEY_RE = /^[A-Za-z0-9_-]{20,40}$/;
 const MAX_BODY = 64 * 1024;
@@ -46,7 +49,7 @@ async function route(request, env, ctx) {
     return feed(request, env, url, m[2], !!m[1]);
   }
 
-  if (path.startsWith('/api/')) return api(request, env, url, method);
+  if (path.startsWith('/api/')) return api(request, env, url, method, ctx);
 
   // Calendar pages get a calendar-specific install manifest (viewing key only).
   m = /^\/c\/([^/]+)\/?$/.exec(path);
@@ -139,7 +142,7 @@ function thisWeekSunday(nowMs, tz) {
   return addDays(today, -mondayOffset - 1);
 }
 
-async function api(request, env, url, method) {
+async function api(request, env, url, method, ctx) {
   const db = env.DB;
   const nowMs = nowOf(env);
   const parts = url.pathname.slice(5).split('/').filter(Boolean);
@@ -185,12 +188,30 @@ async function api(request, env, url, method) {
 
   if (parts[0] === 'email' && parts.length === 2) {
     const kind = parts[1];
-    if (kind !== 'confirm' && kind !== 'unsubscribe') throw new HttpError(404, 'Not found.');
+    if (kind !== 'confirm' && kind !== 'unsubscribe' && kind !== 'links') throw new HttpError(404, 'Not found.');
     if (method === 'GET') return json(await tokenInfo(db, kind, url.searchParams.get('t'), nowMs));
     if (method === 'POST') {
-      const result = kind === 'confirm' ? await confirmSubscription(db, body.token, nowMs) : await unsubscribe(db, body.token);
+      const result = kind === 'confirm' ? await confirmSubscription(db, body.token, nowMs)
+        : kind === 'links' ? await confirmLinkEmail(db, body.token, nowMs)
+          : await unsubscribe(db, body.token);
       return json({ ok: true, ...result });
     }
+  }
+
+  if (parts[0] === 'config' && parts.length === 1 && method === 'GET') {
+    return json({ emailEnabled: mailEnabled(env) });
+  }
+
+  // "Email me my calendar links": the reply never says whether the address is known.
+  if (parts[0] === 'find-calendars' && parts.length === 1 && method === 'POST') {
+    if (!mailEnabled(env)) throw new HttpError(503, 'Email isn’t available yet.');
+    const email = normalizeEmail(body.email);
+    await limitAction(db, `find:${ip}`, 5, 3600000, nowMs, 'Too many requests from this connection. Try again in an hour.');
+    const work = sendCalendarLinks(db, env, email, url.origin, nowMs).catch((err) => console.error('calendar links email failed', err));
+    // Sent after the reply where the runtime allows it, so response time doesn't give the answer away.
+    if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(work);
+    else await work;
+    return json({ ok: true });
   }
 
   if (parts[0] !== 'c' || !parts[1]) throw new HttpError(404, 'Not found.');
@@ -212,6 +233,7 @@ async function api(request, env, url, method) {
       calendar: { key: cal.view_key, name: cal.name, kids: JSON.parse(cal.kids || '[]'), tz: cal.tz, combined: data.combined },
       editing,
       hasRecoveryCode: editing ? !!cal.recovery_hash : undefined,
+      linkEmail: editing ? await linkEmailInfo(db, cal) : undefined,
       families: data.families,
       events: data.events.map(publicEvent),
       sources: data.sources,
@@ -469,6 +491,16 @@ async function api(request, env, url, method) {
       );
       const failed = results.find((r) => !r.ok);
       return json({ ok: !failed, error: failed ? failed.error : '' });
+    }
+  }
+
+  // ---- optional email for sending a lost link ----
+  if (sub === 'link-email' && !id) {
+    requireEdit();
+    if (method === 'PUT') return json({ ok: true, linkEmail: await saveLinkEmail(db, env, cal, body, url.origin, nowMs) });
+    if (method === 'DELETE') {
+      await removeLinkEmail(db, cal);
+      return json({ ok: true });
     }
   }
 

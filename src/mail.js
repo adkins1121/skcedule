@@ -1,5 +1,5 @@
-// Optional weekly email. Stays unavailable until a verified sender is configured
-// (RESEND_API_KEY and MAIL_FROM secrets). One recipient per message.
+// Optional email: the weekly plan, and "email me my calendar links". Both stay unavailable
+// until a verified sender is configured (RESEND_API_KEY and MAIL_FROM). One recipient per message.
 import { HttpError, randomToken, sha256Hex, newId } from './util.js';
 import { limitAction } from './auth.js';
 import { loadCalendar } from './resolve.js';
@@ -98,6 +98,11 @@ async function findByUnsubToken(db, token) {
 
 // Lets the confirmation / unsubscribe page describe what the link is for.
 export async function tokenInfo(db, kind, token, nowMs) {
+  if (kind === 'links') {
+    const saved = await findByLinkToken(db, token, nowMs);
+    if (!saved) throw new HttpError(410, LINK_EXPIRED);
+    return { calendarName: saved.cal_name, email: maskEmail(saved.email), key: saved.view_key };
+  }
   const row = kind === 'confirm' ? await findByConfirmToken(db, token, nowMs) : await findByUnsubToken(db, token);
   if (!row) throw new HttpError(410, kind === 'confirm'
     ? 'This confirmation link has expired or was already used. Ask for the weekly email again from the calendar.'
@@ -168,4 +173,103 @@ export async function runWeeklyEmail(env, nowMs, origin) {
     }
   }
   return summary;
+}
+
+// ---- "Email me my calendar links" ----
+// An editor may save one address per calendar. After that address is confirmed, anyone who
+// types it on the home page gets the viewing links emailed to it. Links only ever go to the
+// saved inbox, and the page answers the same way whether or not the address is known.
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const LINK_EXPIRED = 'This confirmation link has expired or was already used. Save the email address again in the calendar’s Manage tab.';
+
+const addressKey = async (email) => (await sha256Hex('addr:' + email)).slice(0, 32);
+
+export async function linkEmailInfo(db, cal) {
+  const row = await db.prepare('SELECT email, status FROM link_emails WHERE cal_id = ?').bind(cal.id).first();
+  return row ? { email: maskEmail(row.email), confirmed: row.status === 'active' } : null;
+}
+
+export async function saveLinkEmail(db, env, cal, body, origin, nowMs) {
+  if (!mailEnabled(env)) throw new HttpError(503, 'Email isn’t available yet.');
+  const email = normalizeEmail(body.email);
+  const existing = await db.prepare('SELECT email, status FROM link_emails WHERE cal_id = ?').bind(cal.id).first();
+  if (existing && existing.email === email && existing.status === 'active') return linkEmailInfo(db, cal);
+
+  await limitAction(db, `linkmail:${cal.id}`, 5, 3600000, nowMs, 'Too many emails were sent for this calendar. Try again in an hour.');
+  await limitAction(db, `linkmail:to:${await addressKey(email)}`, 4, DAY_MS, nowMs, 'Too many emails were sent to that address today. Try again tomorrow.');
+
+  const token = randomToken(24);
+  const confirmHash = await sha256Hex('links:' + token);
+  await db.prepare(
+    `INSERT INTO link_emails (cal_id, email, status, confirm_hash, confirm_expires, created_at) VALUES (?1, ?2, 'pending', ?3, ?4, ?5)
+     ON CONFLICT (cal_id) DO UPDATE SET email = ?2, status = 'pending', confirm_hash = ?3, confirm_expires = ?4, created_at = ?5`,
+  ).bind(cal.id, email, confirmHash, nowMs + CONFIRM_TTL_MS, nowMs).run();
+
+  const confirmUrl = `${origin}/email/links?t=${token}`;
+  const liveUrl = `${origin}/c/${cal.view_key}`;
+  const ok = await send(env, {
+    to: email,
+    subject: `Confirm your email for ${cal.name}`,
+    idempotencyKey: `links-confirm-${confirmHash.slice(0, 24)}`,
+    text: `This address was saved on the skcedule calendar "${cal.name}", so its link can be sent here if it is ever lost.\n\n`
+      + `Confirm the address (link works for 24 hours):\n${confirmUrl}\n\n`
+      + `The calendar's view-only link, to keep:\n${liveUrl}\n\n`
+      + 'If this wasn\'t you, ignore this email. Nothing else will be sent.',
+    html: `<p>This address was saved on the skcedule calendar <strong>${esc(cal.name)}</strong>, so its link can be sent here if it is ever lost.</p>`
+      + `<p><a href="${esc(confirmUrl)}">Confirm the address</a> (link works for 24 hours)</p>`
+      + `<p>The calendar’s view-only link, to keep:<br><a href="${esc(liveUrl)}">${esc(liveUrl)}</a></p>`
+      + '<p>If this wasn’t you, ignore this email. Nothing else will be sent.</p>',
+  });
+  if (!ok) throw new HttpError(502, 'The confirmation email couldn’t be sent. Try again in a few minutes.');
+  return { email: maskEmail(email), confirmed: false };
+}
+
+export async function removeLinkEmail(db, cal) {
+  await db.prepare('DELETE FROM link_emails WHERE cal_id = ?').bind(cal.id).run();
+}
+
+async function findByLinkToken(db, token, nowMs) {
+  if (typeof token !== 'string' || token.length < 16) return null;
+  const row = await db.prepare(
+    'SELECT l.*, c.name AS cal_name, c.view_key FROM link_emails l JOIN calendars c ON c.id = l.cal_id WHERE l.confirm_hash = ?',
+  ).bind(await sha256Hex('links:' + token)).first();
+  if (!row || row.status !== 'pending' || row.confirm_expires <= nowMs) return null;
+  return row;
+}
+
+export async function confirmLinkEmail(db, token, nowMs) {
+  const row = await findByLinkToken(db, token, nowMs);
+  if (!row) throw new HttpError(410, LINK_EXPIRED);
+  await db.prepare("UPDATE link_emails SET status = 'active', confirm_hash = NULL, confirm_expires = NULL WHERE cal_id = ?").bind(row.cal_id).run();
+  return { calendarName: row.cal_name, key: row.view_key };
+}
+
+// Sends the viewing links of every calendar that has this confirmed address. Returns nothing:
+// the caller must answer identically for known, unknown and rate-limited addresses.
+export async function sendCalendarLinks(db, env, email, origin, nowMs) {
+  const cals = (await db.prepare(
+    "SELECT c.name, c.view_key FROM link_emails l JOIN calendars c ON c.id = l.cal_id WHERE l.email = ? AND l.status = 'active' ORDER BY c.name, c.created_at",
+  ).bind(email).all()).results || [];
+  if (!cals.length) return;
+  try {
+    await limitAction(db, `linkmail:find:${await addressKey(email)}`, 3, DAY_MS, nowMs);
+  } catch {
+    return;
+  }
+  const many = cals.length > 1;
+  const list = cals.map((c) => ({ name: c.name, url: `${origin}/c/${c.view_key}` }));
+  const how = 'These links are view-only. To edit, open the calendar, choose Unlock and enter its editing password. '
+    + 'A forgotten password is reset with the recovery code saved when the calendar was created.';
+  await send(env, {
+    to: email,
+    subject: many ? 'Your skcedule calendar links' : `Your skcedule calendar link: ${cals[0].name}`,
+    idempotencyKey: `links-${await addressKey(email)}-${nowMs}`,
+    text: `Here ${many ? 'are the calendars' : 'is the calendar'} saved to this address on skcedule.\n\n`
+      + list.map((c) => `${c.name}\n${c.url}`).join('\n\n')
+      + `\n\n${how}\n\nIf you didn't ask for this, you can ignore it. Nothing has changed.`,
+    html: `<p>Here ${many ? 'are the calendars' : 'is the calendar'} saved to this address on skcedule.</p>`
+      + list.map((c) => `<p><strong>${esc(c.name)}</strong><br><a href="${esc(c.url)}">${esc(c.url)}</a></p>`).join('')
+      + `<p>${esc(how)}</p><p>If you didn’t ask for this, you can ignore it. Nothing has changed.</p>`,
+  });
 }

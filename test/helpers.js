@@ -1,6 +1,6 @@
 // Test harness: runs the real request handler against an in-memory SQLite database
 // wrapped in a D1-compatible shim, with a controllable clock and stubbed network.
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { handleRequest } from '../src/app.js';
 import { SqliteD1 } from '../src/sqlite-d1.js';
 
@@ -8,7 +8,10 @@ import { SqliteD1 } from '../src/sqlite-d1.js';
 export class D1Shim extends SqliteD1 {
   constructor() {
     super(':memory:');
-    this.exec(readFileSync(new URL('../migrations/0001_init.sql', import.meta.url), 'utf8'));
+    const dir = new URL('../migrations/', import.meta.url);
+    for (const file of readdirSync(dir).filter((f) => f.endsWith('.sql')).sort()) {
+      this.exec(readFileSync(new URL(file, dir), 'utf8'));
+    }
   }
 }
 

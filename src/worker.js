@@ -1,7 +1,8 @@
 // Cloudflare Worker entry point.
 import { handleRequest } from './app.js';
 import { runWeeklyEmail } from './mail.js';
-import schema from '../migrations/0001_init.sql';
+import schema1 from '../migrations/0001_init.sql';
+import schema2 from '../migrations/0002_link_emails.sql';
 import { embeddedAssets } from './static.js';
 
 // The schema is idempotent (CREATE … IF NOT EXISTS), so a fresh database sets itself up
@@ -10,9 +11,9 @@ let schemaReady = null;
 function ensureSchema(env) {
   if (!schemaReady) {
     schemaReady = (async () => {
-      const probe = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'email_subs'").first();
+      const probe = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'link_emails'").first();
       if (probe) return;
-      const statements = schema
+      const statements = `${schema1}\n${schema2}`
         .replace(/--[^\n]*/g, '')
         .split(';')
         .map((s) => s.trim())

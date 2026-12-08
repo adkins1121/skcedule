@@ -19,6 +19,8 @@ export const state = {
   codeScreen: null,
   zone: null,
   emailSent: false,
+  config: null,        // { emailEnabled } once loaded
+  findSent: false,     // “Lost your link?” form was submitted
 };
 
 export const SHIELD = `<svg class="shield" viewBox="0 0 64 72" aria-hidden="true" focusable="false">
@@ -435,10 +437,37 @@ function viewManage() {
         <button class="btn outline" data-action="new-recovery">${d.hasRecoveryCode ? 'Replace recovery code' : 'Create a recovery code'}</button>
       </div>
     </section>
+    ${linkEmailPanel()}
     <section class="panel">
       <h2>Setup help</h2>
       <p>Step-by-step help for sharing with parents, grandparents and relatives.</p>
       <button class="btn outline" data-action="open-guide">Open setup guide</button>
+    </section>`;
+}
+
+// Optional owner email, so a lost viewing link can be sent again.
+function linkEmailPanel() {
+  const d = state.data;
+  const saved = d.linkEmail;
+  if (!saved && !d.emailEnabled) return '';
+  let body;
+  if (!saved) {
+    body = `<p>Save an email address and skcedule can send you this calendar’s link if you ever lose it.</p>
+      <button class="btn outline" data-action="link-email">Save an email address</button>`;
+  } else {
+    body = `${saved.confirmed
+      ? `<p>If this calendar’s link is ever lost, it can be sent to <strong>${esc(saved.email)}</strong>. Choose “Lost your link?” on the skcedule home page.</p>`
+      : `<div class="notice warn"><p class="notice-title">One more step</p>
+        <p>Open the email sent to <strong>${esc(saved.email)}</strong> and confirm the address. The link can’t be sent there until you do.</p></div>`}
+      <div class="stack">
+        ${d.emailEnabled ? `<button class="btn outline" data-action="link-email">${saved.confirmed ? 'Change the address' : 'Send again or change the address'}</button>` : ''}
+        <button class="btn outline" data-action="remove-link-email">Remove the address</button>
+      </div>`;
+  }
+  return `<section class="panel">
+      <h2>If you lose the link</h2>
+      ${body}
+      <p class="small muted">The address is used only to send this calendar’s link. Viewers never see it.</p>
     </section>`;
 }
 
@@ -480,6 +509,10 @@ function viewGuide() {
         ${guideStep(4, 'Keep your recovery code safe', `
           <p>${d.hasRecoveryCode ? 'You saved a recovery code at setup. It’s the only way to reset a forgotten password.' : 'This calendar has no recovery code yet.'}</p>
           ${d.hasRecoveryCode ? '' : '<button class="btn outline" data-action="new-recovery">Create a recovery code</button>'}`, !!d.hasRecoveryCode)}
+        ${d.emailEnabled || d.linkEmail ? guideStep(5, 'Save an email in case you lose the link', d.linkEmail
+    ? `<p>${d.linkEmail.confirmed ? `The link can be sent to ${esc(d.linkEmail.email)}.` : `Open the email sent to ${esc(d.linkEmail.email)} and confirm the address.`}</p>`
+    : `<p>If the link is ever lost, skcedule can email it to you.</p>
+          <button class="btn outline" data-action="link-email">Save an email address</button>`, !!(d.linkEmail && d.linkEmail.confirmed)) : ''}
       </ol>`;
     }
   } else {
@@ -575,6 +608,17 @@ export function viewHome() {
           <button class="btn navy" type="submit">Open calendar</button>
         </form>
       </section>
+      ${state.config && state.config.emailEnabled ? `<section class="panel">
+        <h2>Lost your link?</h2>
+        ${state.findSent ? `<p class="notice ok" role="status">If that address is saved on a calendar, its link is on the way. Check your inbox and your spam folder.</p>
+        <button class="linklike" data-action="find-again">Try a different address</button>` : `<form data-form="find-calendars" novalidate>
+          <label for="find-email">Email address saved on your calendar</label>
+          <input id="find-email" name="email" type="email" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck="false" required placeholder="you@example.com" aria-describedby="find-email-h">
+          <p class="hint" id="find-email-h">We’ll email the viewing link for each calendar that address was saved on.</p>
+          <p class="form-error" role="alert" hidden></p>
+          <button class="btn outline" type="submit">Email me my links</button>
+        </form>`}
+      </section>` : ''}
       <section class="panel how">
         <h2>How it works</h2>
         <ol class="plain">
@@ -653,13 +697,20 @@ export function viewCode() {
 export function viewEmailPage(info, done) {
   const kind = state.route.kind;
   let body;
-  if (done) {
+  if (done && kind === 'links') {
+    body = `<h2>Address confirmed ✓</h2><p>If you ever lose the link to <strong>${esc(done.calendarName)}</strong>, choose “Lost your link?” on the skcedule home page and we’ll email it to you.</p>
+      <a class="btn navy" href="/c/${esc(done.key)}" data-link>Open the calendar</a>`;
+  } else if (done) {
     body = kind === 'confirm'
       ? `<h2>You’re confirmed ✓</h2><p>The weekly plan for <strong>${esc(done.calendarName)}</strong> will arrive each Sunday evening.</p>`
       : `<h2>You’re unsubscribed</h2><p>You won’t get the weekly email for <strong>${esc(done.calendarName)}</strong> any more. Any calendar-app subscription you set up is unchanged.</p>`;
     body += `<a class="btn navy" href="/c/${esc(done.key)}" data-link>Open the calendar</a>`;
   } else if (info && info.error) {
     body = `<h2>This link can’t be used</h2><p>${esc(info.error)}</p><a class="btn outline" href="/" data-link>Go to skcedule</a>`;
+  } else if (info && kind === 'links') {
+    body = `<h2>Confirm your email address</h2><p>Use <strong>${esc(info.email)}</strong> to send you the link to <strong>${esc(info.calendarName)}</strong> if it is ever lost?</p>
+      <p class="small muted">Nothing else is sent to this address.</p>
+      <p class="form-error" role="alert" hidden></p><button class="btn navy" data-action="email-go">Yes, confirm</button>`;
   } else if (info) {
     body = kind === 'confirm'
       ? `<h2>Confirm your weekly email</h2><p>Send the weekly plan for <strong>${esc(info.calendarName)}</strong> to <strong>${esc(info.email)}</strong> every Sunday?</p>
@@ -672,7 +723,7 @@ export function viewEmailPage(info, done) {
   }
   return `
     <header class="top slim"><div class="top-row"><a class="brand" href="/" data-link aria-label="skcedule home">${SHIELD}${WORDMARK}</a></div>
-      <h1>Weekly email</h1></header>
+      <h1>${kind === 'links' ? 'Calendar link' : 'Weekly email'}</h1></header>
     <main id="main" tabindex="-1"><section class="panel">${body}</section></main>`;
 }
 
