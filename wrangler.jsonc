@@ -1,0 +1,21 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "skedule",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-10-06",
+  "workers_dev": true,
+  "preview_urls": false,
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "skedule",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "rules": [{ "type": "Text", "globs": ["**/*.sql"], "fallthrough": true }],
+  "observability": { "enabled": true }
+  // Weekly email stays off until a sender is connected. To activate it:
+  //   1. wrangler secret put RESEND_API_KEY   and   wrangler secret put MAIL_FROM
+  //   2. add  "vars": { "PUBLIC_ORIGIN": "https://<your-domain>" }
+  //   3. add  "triggers": { "crons": ["7 * * * *"] }   (hourly; sends each plan once)
+}

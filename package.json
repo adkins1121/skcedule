@@ -1,0 +1,25 @@
+{
+  "name": "skedule",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "skedule \u2014 a simple family sports and events calendar",
+  "scripts": {
+    "test": "node --test --experimental-sqlite --no-warnings \"test/*.test.js\"",
+    "dev": "npm run build && wrangler dev",
+    "db:local": "wrangler d1 migrations apply skedule --local",
+    "db:remote": "wrangler d1 migrations apply skedule --remote",
+    "deploy": "npm run build && wrangler deploy",
+    "build": "node scripts/embed-assets.mjs",
+    "start": "node --disable-warning=ExperimentalWarning server.js",
+    "serve": "npm run build && npm start"
+  },
+  "devDependencies": {
+    "@fontsource/alfa-slab-one": "^5.3.0",
+    "axe-core": "^4.14.1",
+    "wrangler": "^4.102.0"
+  },
+  "engines": {
+    "node": ">=22.13"
+  }
+}

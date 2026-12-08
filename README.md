@@ -1,0 +1,124 @@
+# skcedule
+
+A simple family sports and events calendar (brand name **skcedule**, with the “kc” picked out in gold;
+the code and internal identifiers still use the working name `skedule`). Organizers keep games in one place; parents,
+grandparents and relatives open a view-only link — no account needed. Built from the
+skedule product requirements document.
+
+- **Runs on:** Railway (a Node server, `server.js`) or Cloudflare Workers (`src/worker.js`) — same request handler
+- **Database:** SQLite: a file on a Railway volume, or Cloudflare D1
+- **Front end:** plain HTML/CSS/JavaScript in `public/`, packed into the Worker by `npm run build`
+- **Live:** https://www.skcedule.com (Railway; also https://skedule-production.up.railway.app)
+- **Dependencies at runtime:** none
+
+## Run it locally
+
+```sh
+npm install
+npm run dev          # http://127.0.0.1:8787  (the local database sets itself up on first use)
+```
+
+## Check it
+
+```sh
+npm test                                              # 41 server tests (node:test, in-memory SQLite)
+BASE=http://127.0.0.1:8787 node scripts/e2e.mjs       # 17 browser journeys (needs Playwright + npm run dev)
+BASE=http://127.0.0.1:8787 KEY=<calendar key> node scripts/a11y.mjs   # axe-core scan of 24 screens
+```
+
+## Deploy to Railway
+
+The Railway project `skedule` has one service built from the `Dockerfile`, a volume mounted at
+`/data` (the database is `/data/skedule.db`), a health check on `/healthz`, and the public
+address https://skedule-production.up.railway.app.
+
+Custom domain: `www.skcedule.com` is attached to the service. It goes live once these records exist
+at the domain's DNS host (GoDaddy): `CNAME www → klzwa9d2.up.railway.app` and the `TXT
+_railway-verify.www` record shown in Railway. GoDaddy cannot point the bare `skcedule.com` at
+Railway, so forward it to `https://www.skcedule.com` (GoDaddy → Domain → Forwarding).
+The service variable `PUBLIC_ORIGIN=https://www.skcedule.com` is set: the Railway address redirects
+to it, and weekly-email links use it. Remove the variable to serve directly on the Railway address again.
+
+```sh
+npm i -g @railway/cli
+railway login
+railway up --project <project id> --environment production --service skedule
+```
+
+To try the same server on your own machine: `npm run serve` (http://localhost:8080, data in `./data`).
+
+Weekly email on Railway needs only two service variables, `RESEND_API_KEY` and `MAIL_FROM`;
+the server checks hourly and uses the Railway domain (or `PUBLIC_ORIGIN`) in email links.
+
+## Deploy to Cloudflare
+
+You need a free Cloudflare account.
+
+```sh
+npx wrangler login       # or set CLOUDFLARE_API_TOKEN (Workers Scripts: Edit, D1: Edit)
+npm run deploy           # packs public/ into the Worker, then publishes it
+```
+
+The app runs on Railway; this Cloudflare path is kept as an alternative and nothing is deployed
+there now. Before deploying, run `npx wrangler d1 create skedule` and add the printed
+`database_id` to the `d1_databases` entry in `wrangler.jsonc`. The schema is created
+automatically on the first request; `npm run db:remote` applies it explicitly.
+
+To use your own domain, add it to Cloudflare (nameservers moved to Cloudflare), then add
+`"routes": [{ "pattern": "skedule.<your-domain>", "custom_domain": true }]` and deploy again.
+
+Workers Free allows 10 ms of CPU per request with some headroom for occasional spikes.
+Password checks (PBKDF2, 100,000 rounds) are the heaviest thing this app does; if unlocks ever
+fail with a "resource limits" error, the Workers Paid plan removes the limit.
+
+### Weekly email on Cloudflare (off by default)
+
+Email stays unavailable until a verified sender is connected:
+
+1. Verify a sending domain with [Resend](https://resend.com) and create an API key.
+2. `npx wrangler secret put RESEND_API_KEY` and `npx wrangler secret put MAIL_FROM`
+   (for example `skedule <plan@yourdomain.com>`).
+3. In `wrangler.jsonc` add `"vars": { "PUBLIC_ORIGIN": "https://<your site>" }` and
+   `"triggers": { "crons": ["7 * * * *"] }`, then deploy again.
+4. Request the email from a calendar's Weekly plan tab, confirm it, and check one Sunday delivery
+   and the unsubscribe link before telling relatives.
+
+The hourly job sends each calendar's plan once, after Sunday 6 PM in that calendar's time zone.
+
+## Where things are
+
+| Path | What it does |
+| --- | --- |
+| `server.js`, `src/sqlite-d1.js` | Node server and SQLite adapter used on Railway |
+| `src/worker.js` | Cloudflare Worker entry point |
+| `src/app.js` | Routes and handlers (calendars, events, sources, access, feeds) |
+| `src/auth.js` | Passwords, recovery codes, editing sessions, rate limits |
+| `src/resolve.js` | Builds a calendar's event list, including combined families |
+| `src/sources.js` | Team iCal feeds: URL safety checks, fetch, cache, refresh |
+| `src/ics.js` | iCal import (with repeats) and subscription-feed output |
+| `src/plan.js` | Sunday weekly plan, grouped by family |
+| `src/repeat.js` | Weekly / chosen-weekday repeats and their limits |
+| `src/mail.js` | Opt-in weekly email (confirm, deliver once per week, unsubscribe) |
+| `public/` | The web app, service worker, icons and offline page |
+| `src/static.js` | Serves the packed copy of `public/` (`src/assets.gen.js`, generated by `npm run build`) |
+| `migrations/0001_init.sql` | Database schema |
+
+## URLs
+
+| URL | Purpose |
+| --- | --- |
+| `/c/<key>` | View-only calendar page (the link people share) |
+| `/feed/<key>.ics` | Subscription feed with 1-hour alarms and Sunday 6 PM weekly plans |
+| `/feed/plain/<key>.ics` | Subscription feed without alarms or plans |
+| `/feed/<key>.ics?download=1` | One-time snapshot download |
+
+Editing needs the calendar password; the browser then holds a 30-day `HttpOnly` session cookie
+scoped to that calendar's API path. There is no reusable editing link.
+
+## Not verified yet
+
+- A real iPhone: Safari viewing, Add to Home Screen, VoiceOver, larger text sizes.
+- Real Apple / Google / Outlook subscriptions: update timing, cancellations, event and plan alarms.
+- Real email delivery (tested with a stubbed provider only).
+
+The font used for headings is Alfa Slab One (SIL Open Font License 1.1).

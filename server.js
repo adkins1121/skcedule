@@ -1,0 +1,144 @@
+// skedule on a plain Node server (Railway). Same request handler as the Cloudflare Worker;
+// the database is a SQLite file, kept on a persistent volume.
+//
+//   PORT                        port to listen on (Railway sets it)
+//   DATA_DIR                    folder for skedule.db; defaults to the mounted volume, else ./data
+//   RESEND_API_KEY, MAIL_FROM   optional: turn on the weekly email
+//   PUBLIC_ORIGIN               optional: the site's own address, e.g. https://www.example.com. Other hosts
+//                               redirect to it, and email links use it (default: the Railway domain)
+import { createServer } from 'node:http';
+import { mkdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { handleRequest } from './src/app.js';
+import { embeddedAssets } from './src/static.js';
+import { SqliteD1 } from './src/sqlite-d1.js';
+import { mailEnabled, runWeeklyEmail } from './src/mail.js';
+
+const port = Number(process.env.PORT) || 8080;
+const dataDir = process.env.DATA_DIR || process.env.RAILWAY_VOLUME_MOUNT_PATH || join(process.cwd(), 'data');
+mkdirSync(dataDir, { recursive: true });
+
+const db = new SqliteD1(join(dataDir, 'skedule.db'));
+db.exec(readFileSync(new URL('./migrations/0001_init.sql', import.meta.url), 'utf8'));
+
+const env = {
+  DB: db,
+  ASSETS: embeddedAssets,
+  RESEND_API_KEY: process.env.RESEND_API_KEY,
+  MAIL_FROM: process.env.MAIL_FROM,
+};
+const ctx = { waitUntil: (p) => Promise.resolve(p).catch((err) => console.error('background task failed', err)) };
+
+const MAX_BODY = 256 * 1024;
+
+// When PUBLIC_ORIGIN is set (the branded address), visits to any other host this service
+// answers on — such as its *.up.railway.app address — are sent there, so shared links,
+// installed apps and saved device settings all use one address.
+const canonical = process.env.PUBLIC_ORIGIN ? new URL(process.env.PUBLIC_ORIGIN) : null;
+
+function first(value) {
+  return String(Array.isArray(value) ? value[0] : value || '').split(',')[0].trim();
+}
+
+class TooLarge extends Error {}
+
+async function readBody(req) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > MAX_BODY) throw new TooLarge();
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+}
+
+// Build a standard Request from Node's. The platform's proxy terminates TLS, routes by Host,
+// and passes the real scheme and client address in headers; nothing reaches this server directly.
+async function toRequest(req) {
+  const proto = first(req.headers['x-forwarded-proto']) === 'https' ? 'https' : 'http';
+  const host = req.headers.host || 'localhost';
+  const headers = new Headers();
+  for (const [name, value] of Object.entries(req.headers)) {
+    if (name === 'cf-connecting-ip' || name.startsWith(':')) continue;
+    headers.set(name, Array.isArray(value) ? value.join(', ') : value);
+  }
+  const ip = first(req.headers['x-real-ip']) || first(req.headers['x-forwarded-for']) || req.socket.remoteAddress || '';
+  if (ip) headers.set('cf-connecting-ip', ip);
+  const init = { method: req.method, headers };
+  if (req.method !== 'GET' && req.method !== 'HEAD') init.body = await readBody(req);
+  return new Request(`${proto}://${host}${req.url}`, init);
+}
+
+async function send(res, response) {
+  const headers = {};
+  response.headers.forEach((value, name) => {
+    if (name !== 'set-cookie') headers[name] = value;
+  });
+  const cookies = response.headers.getSetCookie();
+  if (cookies.length) headers['set-cookie'] = cookies;
+  const body = response.body ? Buffer.from(await response.arrayBuffer()) : null;
+  if (body) headers['content-length'] = String(body.length);
+  res.writeHead(response.status, headers);
+  res.end(body);
+}
+
+const server = createServer(async (req, res) => {
+  try {
+    if (req.url === '/healthz') {
+      await db.prepare('SELECT 1 AS ok').first();
+      res.writeHead(200, { 'content-type': 'text/plain', 'cache-control': 'no-store' });
+      res.end('ok');
+      return;
+    }
+    if (canonical && req.headers.host && req.headers.host.toLowerCase() !== canonical.host) {
+      const safe = req.method === 'GET' || req.method === 'HEAD';
+      res.writeHead(safe ? 302 : 307, { location: canonical.origin + req.url, 'cache-control': 'no-store' });
+      res.end();
+      return;
+    }
+    await send(res, await handleRequest(await toRequest(req), env, ctx));
+  } catch (err) {
+    if (err instanceof TooLarge) {
+      res.writeHead(413, { 'content-type': 'application/json; charset=utf-8', connection: 'close' });
+      res.end(JSON.stringify({ error: 'That is too much text to save at once.' }));
+      return;
+    }
+    console.error('request failed', req.method, req.url, err);
+    if (!res.headersSent) res.writeHead(500, { 'content-type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({ error: 'Something went wrong. Please try again.' }));
+  }
+});
+
+server.listen(port, () => {
+  console.log(`skedule listening on port ${port}; database at ${join(dataDir, 'skedule.db')}; weekly email ${mailEnabled(env) ? 'on' : 'off'}`);
+});
+
+// Weekly email: checked hourly, each calendar's plan is sent once (after Sunday 6 PM its time).
+// Stays idle until RESEND_API_KEY and MAIL_FROM are set.
+const publicOrigin = (process.env.PUBLIC_ORIGIN || (process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : '')).replace(/\/$/, '');
+let mailRunning = false;
+async function weeklyEmailTick() {
+  if (mailRunning || !publicOrigin || !mailEnabled(env)) return;
+  mailRunning = true;
+  try {
+    console.log('weekly email run', JSON.stringify(await runWeeklyEmail(env, Date.now(), publicOrigin)));
+  } catch (err) {
+    console.error('weekly email run failed', err);
+  } finally {
+    mailRunning = false;
+  }
+}
+const mailTimer = setInterval(weeklyEmailTick, 60 * 60 * 1000);
+mailTimer.unref();
+setTimeout(weeklyEmailTick, 60 * 1000).unref();
+
+function shutdown() {
+  server.close(() => {
+    try { db.close(); } catch { /* already closed */ }
+    process.exit(0);
+  });
+  setTimeout(() => process.exit(0), 8000).unref();
+}
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);

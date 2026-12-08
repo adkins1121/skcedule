@@ -1,0 +1,694 @@
+// Page rendering. Every function returns an HTML string built from `state`.
+import { esc, typeOf, TYPES, addDays, weekdayOf, dayShort, dayLong, monthLong, ago, directionsUrl, store, isStandalone } from './ui.js';
+
+export const PAGE_SIZE = 30;
+
+export const state = {
+  route: { name: 'home' },
+  data: null,
+  loadError: null,
+  tab: 'upcoming',
+  filters: { range: 'upcoming', family: 'all', child: 'all', date: '' },
+  visible: PAGE_SIZE,
+  peopleOpen: false,   // family / child filter rows expanded
+  showRepeats: false,  // list every date of long repeating events
+  month: '',
+  monthDate: '',
+  planSunday: '',
+  guideMode: '',
+  codeScreen: null,
+  zone: null,
+  emailSent: false,
+};
+
+export const SHIELD = `<svg class="shield" viewBox="0 0 64 72" aria-hidden="true" focusable="false">
+  <path d="M32 2 60 11v25c0 17-11.5 28-28 34C15.500 64 4 53 4 36V11z" fill="#f5b921"/>
+  <path d="M32 8.200 54.500 15.400V36c0 13.800-9 23-22.500 28.200C18.500 59 9.500 49.800 9.500 36V15.400z" fill="#0f1e3d"/>
+  <path d="M9.500 30h45v6c0 1.400-.1 2.700-.3 4H9.800c-.2-1.300-.3-2.600-.3-4z" fill="#f5b921"/>
+  <path d="M22 14.500l2 4.100 4.500.6-3.300 3.200.8 4.500-4-2.100-4 2.100.8-4.500-3.300-3.200 4.500-.6zM42 14.500l2 4.100 4.500.6-3.300 3.200.8 4.500-4-2.100-4 2.100.8-4.500-3.300-3.200 4.500-.6z" fill="#f5b921"/>
+  <path d="M32 44l2.600 5.300 5.900.9-4.300 4.100 1 5.800-5.200-2.700-5.200 2.700 1-5.800-4.300-4.100 5.900-.9z" fill="#f5b921"/>
+</svg>`;
+
+// The name with its "kc" picked out in gold. Read aloud as one word.
+export const NAME = 'skcedule';
+const MARK = `<span class="sr-only">${NAME}</span><span aria-hidden="true">s<span class="kc">kc</span>edule</span>`;
+export const WORDMARK = `<span class="wordmark">${MARK}</span>`;
+
+const today = () => state.zone.date(Date.now());
+
+// ---------- shared pieces ----------
+
+function eventTime(e) {
+  if (e.allDay) return e.endDate ? `All day · through ${dayShort(e.endDate)}` : 'All day';
+  const start = state.zone.time(e.start);
+  return e.end ? `${start} – ${state.zone.time(e.end)}` : start;
+}
+
+export function eventWhen(e) {
+  return `${dayLong(e.date)} · ${eventTime(e)}`;
+}
+
+function dirLink(venue, address, label = 'Directions', cls = 'dir') {
+  const url = directionsUrl(venue, address);
+  if (!url) return '';
+  return `<a class="${cls}" href="${esc(url)}" target="_blank" rel="noopener" aria-label="Directions to ${esc(venue || address)}"><span aria-hidden="true">➤</span> ${label}</a>`;
+}
+
+function eventCard(e, more) {
+  const t = typeOf(e.type);
+  const showFamily = state.data.calendar.combined;
+  const bits = [];
+  if (e.child) bits.push(`<span class="pill kid">${esc(e.child)}</span>`);
+  if (showFamily) bits.push(`<span class="pill fam">${esc(e.familyName)}</span>`);
+  if (e.cancelled) bits.push('<span class="pill cancelled">Cancelled</span>');
+  return `<li class="card${e.cancelled ? ' is-cancelled' : ''}">
+    <button class="card-main" data-action="event" data-value="${esc(e.id)}" aria-haspopup="dialog">
+      <span class="emoji" aria-hidden="true">${t.emoji}</span>
+      <span class="card-text">
+        <span class="card-time">${esc(eventTime(e))}</span>
+        <span class="card-title">${esc(e.title)}<span class="sr"> (${esc(t.label)})</span></span>
+        ${e.venue ? `<span class="card-venue">${esc(e.venue)}</span>` : ''}
+        ${bits.length ? `<span class="pills">${bits.join('')}</span>` : ''}
+      </span>
+    </button>
+    ${e.cancelled ? '' : dirLink(e.venue, e.address)}
+  </li>${more ? `<li class="repeat-row"><button class="repeat-note" data-action="show-repeats">
+      <span aria-hidden="true">🔁</span> <span>${esc(more.days)} · <strong>${more.count} more</strong> through ${esc(dayShort(more.until))}</span>
+      <span class="repeat-cta">Show all</span></button></li>` : ''}`;
+}
+
+function dayHeading(date) {
+  const t = today();
+  let prefix = '';
+  if (date === t) prefix = 'Today';
+  else if (date === addDays(t, 1)) prefix = 'Tomorrow';
+  return `<h3 class="day">${prefix ? `<span class="day-flag">${prefix}</span>` : ''}${esc(dayLong(date))}</h3>`;
+}
+
+function chip(action, value, label, pressed) {
+  return `<button class="chip" data-action="${action}" data-value="${esc(value)}" aria-pressed="${pressed ? 'true' : 'false'}">${esc(label)}</button>`;
+}
+
+export function childList() {
+  const names = [...(state.data.calendar.kids || [])];
+  for (const e of state.data.events) {
+    if (e.child && !names.some((n) => n.toLowerCase() === e.child.toLowerCase())) names.push(e.child);
+  }
+  return names;
+}
+
+function passesPeople(e) {
+  const f = state.filters;
+  if (f.family !== 'all' && e.familyId !== f.family) return false;
+  if (f.child !== 'all' && (e.child || '') !== f.child) return false;
+  return true;
+}
+
+function onDate(e, date) {
+  return e.date <= date && (e.endDate || e.date) >= date;
+}
+
+export function filteredEvents() {
+  const f = state.filters;
+  const t = today();
+  const weekEnd = addDays(t, (7 - weekdayOf(t)) % 7);
+  return state.data.events.filter((e) => {
+    if (!passesPeople(e)) return false;
+    const last = e.endDate || e.date;
+    if (f.range === 'today') return onDate(e, t);
+    if (f.range === 'week') return last >= t && e.date <= weekEnd;
+    if (f.range === 'date') return f.date ? onDate(e, f.date) : last >= t;
+    return last >= t;
+  });
+}
+
+function peopleFilters() {
+  const d = state.data;
+  const f = state.filters;
+  let html = '';
+  if (d.families.length > 1) {
+    html += `<div class="chips" role="group" aria-label="Family">
+      ${chip('filter-family', 'all', 'All families', f.family === 'all')}
+      ${d.families.map((fam) => chip('filter-family', fam.id, fam.name, f.family === fam.id)).join('')}
+    </div>`;
+  }
+  const kids = childList();
+  if (kids.length > 1) {
+    html += `<div class="chips" role="group" aria-label="Child">
+      ${chip('filter-child', 'all', 'All kids', f.child === 'all')}
+      ${kids.map((k) => chip('filter-child', k, k, f.child === k)).join('')}
+    </div>`;
+  }
+  return html;
+}
+
+// Family and child filters sit behind one button so the first game stays near the top of the screen.
+function peopleFilterToggle() {
+  const rows = peopleFilters();
+  if (!rows) return '';
+  const f = state.filters;
+  const picked = [];
+  if (f.family !== 'all') picked.push((state.data.families.find((fam) => fam.id === f.family) || {}).name || 'Family');
+  if (f.child !== 'all') picked.push(f.child);
+  const label = picked.length ? picked.join(' · ') : 'Filter';
+  return `<button class="chip filter-toggle${picked.length ? ' on' : ''}" data-action="toggle-people" aria-expanded="${state.peopleOpen}" aria-controls="people-filters"
+    aria-label="Filter by family or child${picked.length ? `, showing ${esc(picked.join(', '))}` : ''}">
+    <span aria-hidden="true">${state.peopleOpen ? '▴' : '▾'}</span> <span class="filter-label">${esc(label)}</span></button>`;
+}
+
+function peopleFilterPanel() {
+  const rows = peopleFilters();
+  if (!rows || !state.peopleOpen) return '';
+  return `<div id="people-filters" class="people-filters">${rows}</div>`;
+}
+
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const SHOW_PER_REPEAT = 3;   // dates of one repeating event shown before the rest are folded
+const MIN_FOLDED = 2;        // don't fold for the sake of hiding a single date
+
+/**
+ * In the long "All upcoming" list, a weekly practice would otherwise fill the screen with
+ * identical cards. Keep the next few dates of each repeating event (and everything in the
+ * coming week), fold the later identical ones, and say so on the last card shown.
+ * Cancelled or edited dates never match their series, so they are always shown.
+ */
+function foldRepeats(events) {
+  const soon = addDays(today(), 7);
+  const series = new Map();
+  for (const e of events) {
+    if (e.cancelled || e.endDate) continue;
+    const key = [e.familyId, e.origin, e.sourceName, e.title, e.child, e.type, e.allDay ? 'all-day' : `${state.zone.time(e.start)}-${e.end ? state.zone.time(e.end) : ''}`,
+      e.venue, e.address, e.notes].join('\u0001');
+    if (!series.has(key)) series.set(key, []);
+    series.get(key).push(e);
+  }
+  const hidden = new Set();
+  const notes = new Map();
+  for (const list of series.values()) {
+    const keep = list.filter((e, i) => i < SHOW_PER_REPEAT || e.date <= soon);
+    const folded = list.length - keep.length;
+    if (folded < MIN_FOLDED) continue;
+    for (const e of list.slice(keep.length)) hidden.add(e.id);
+    const days = [...new Set(list.map((e) => weekdayOf(e.date)))].sort((a, b) => a - b);
+    notes.set(keep[keep.length - 1].id, {
+      count: folded,
+      until: list[list.length - 1].date,
+      days: days.length === 7 ? 'Repeats every day' : days.length === 1 ? `Repeats every ${WEEKDAYS[days[0]]}` : `Repeats ${days.map((d) => WEEKDAYS[d]).join(' & ')}`,
+    });
+  }
+  return { events: events.filter((e) => !hidden.has(e.id)), notes, folded: hidden.size };
+}
+
+function filtersActive() {
+  const f = state.filters;
+  return f.range !== 'upcoming' || f.family !== 'all' || f.child !== 'all';
+}
+
+function sourceWarnings() {
+  const out = [];
+  for (const s of state.data.sources) {
+    if (s.kind === 'ical' && s.status === 'error') {
+      out.push(`<strong>${esc(s.name)}</strong> couldn’t be refreshed. Showing ${s.savedEvents} saved event${s.savedEvents === 1 ? '' : 's'}${s.lastOkAt ? ` from ${esc(state.zone.stamp(s.lastOkAt))}` : ''}.`);
+    }
+    if (s.kind === 'family') {
+      if (s.status === 'error') out.push(`<strong>${esc(s.name)}</strong>: ${esc(s.error)}`);
+      for (const fd of s.feeds || []) {
+        if (fd.status === 'error') {
+          out.push(`<strong>${esc(s.name)}</strong> — the “${esc(fd.name)}” team calendar couldn’t be refreshed. Showing ${fd.savedEvents} saved event${fd.savedEvents === 1 ? '' : 's'}${fd.lastOkAt ? ` from ${esc(state.zone.stamp(fd.lastOkAt))}` : ''}.`);
+        }
+      }
+    }
+  }
+  if (!out.length) return '';
+  return `<div class="notice warn" role="status"><p class="notice-title">Some schedules may be out of date</p><ul>${out.map((o) => `<li>${o}</li>`).join('')}</ul>
+    <p class="small">Check with the team for last-minute changes.</p></div>`;
+}
+
+function groupedList(events, notes) {
+  const t = today();
+  const groups = new Map();
+  for (const e of events) {
+    // An ongoing multi-day event is listed under today, not a past date.
+    const key = state.filters.range === 'date' && state.filters.date ? state.filters.date : (e.date < t ? t : e.date);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(e);
+  }
+  return [...groups.entries()].map(([date, list]) => `<section class="day-group">${dayHeading(date)}<ul class="cards">${list.map((e) => eventCard(e, notes && notes.get(e.id))).join('')}</ul></section>`).join('');
+}
+
+// ---------- calendar tabs ----------
+
+function viewUpcoming() {
+  const d = state.data;
+  const f = state.filters;
+  const matching = filteredEvents();
+  const fold = f.range === 'upcoming' && !state.showRepeats ? foldRepeats(matching) : { events: matching, notes: null, folded: 0 };
+  const all = fold.events;
+  const shown = all.slice(0, state.visible);
+  const none = d.events.length === 0;
+  const canFold = f.range === 'upcoming' && state.showRepeats && foldRepeats(matching).folded > 0;
+  let body;
+  if (none) {
+    body = d.editing
+      ? `<div class="empty"><p class="empty-emoji" aria-hidden="true">🏟️</p><h3>No events yet</h3>
+          <p>Add the first game, or connect a team calendar so its schedule appears here automatically.</p>
+          <div class="stack"><button class="btn navy" data-action="add-event">Add a game</button>
+          <button class="btn outline" data-action="add-feed">Connect a team calendar</button>
+          ${d.calendar.combined ? '' : '<button class="btn outline" data-action="add-family">Combine other families (for grandparents)</button>'}</div></div>`
+      : `<div class="empty"><p class="empty-emoji" aria-hidden="true">🏟️</p><h3>Nothing scheduled yet</h3><p>The organizer hasn’t added events. Check back soon.</p></div>`;
+  } else if (!all.length) {
+    body = `<div class="empty"><p class="empty-emoji" aria-hidden="true">🔍</p><h3>No events match</h3>
+      <p>${f.range === 'today' ? 'Nothing is scheduled today for this selection.' : f.range === 'week' ? 'Nothing else is scheduled this week for this selection.' : f.range === 'date' ? `Nothing is scheduled on ${esc(dayLong(f.date))} for this selection.` : 'There are no upcoming events for this selection.'}</p>
+      ${filtersActive() ? '<button class="btn navy" data-action="clear-filters">Clear filters</button>' : ''}</div>`;
+  } else {
+    body = groupedList(shown, fold.notes)
+      + `<p class="count" aria-live="polite">Showing ${shown.length} of ${all.length} event${all.length === 1 ? '' : 's'}${fold.folded ? ` · ${fold.folded} later repeat date${fold.folded === 1 ? '' : 's'} folded` : ''}</p>`
+      + (fold.folded ? '<button class="linklike center" data-action="show-repeats">Show every date</button>' : '')
+      + (canFold ? '<button class="linklike center" data-action="fold-repeats">Fold later repeat dates</button>' : '')
+      + (all.length > shown.length ? `<button class="btn outline wide" data-action="load-more">Load ${Math.min(PAGE_SIZE, all.length - shown.length)} more</button>` : '');
+  }
+  return `
+    ${sourceWarnings()}
+    <div class="filters">
+      <div class="chips" role="group" aria-label="When">
+        ${peopleFilterToggle()}
+        ${chip('filter-range', 'today', 'Today', f.range === 'today')}
+        ${chip('filter-range', 'week', 'This week', f.range === 'week')}
+        ${chip('filter-range', 'upcoming', 'All upcoming', f.range === 'upcoming')}
+        <label class="chip date-chip${f.range === 'date' ? ' on' : ''}"><span>${f.range === 'date' && f.date ? esc(dayShort(f.date)) : 'Pick a date'}</span>
+          <input type="date" data-change="filter-date" value="${esc(f.range === 'date' ? f.date : '')}" aria-label="Show a specific date"></label>
+      </div>
+      ${peopleFilterPanel()}
+    </div>
+    <h2 class="sr">Events</h2>
+    ${body}`;
+}
+
+function viewMonth() {
+  const t = today();
+  const month = state.month || t.slice(0, 7);
+  const first = `${month}-01`;
+  const [y, m] = month.split('-').map(Number);
+  const days = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const lead = weekdayOf(first);
+  const selected = state.monthDate || (t.startsWith(month) ? t : '');
+  const events = state.data.events.filter(passesPeople);
+  const cells = [];
+  for (let i = 0; i < lead; i++) cells.push('<span class="cell pad"></span>');
+  for (let d = 1; d <= days; d++) {
+    const date = `${month}-${String(d).padStart(2, '0')}`;
+    const n = events.filter((e) => onDate(e, date)).length;
+    const cls = ['cell', date === t ? 'is-today' : '', date === selected ? 'is-selected' : '', n ? 'has-events' : ''].filter(Boolean).join(' ');
+    cells.push(`<button class="${cls}" data-action="month-day" data-value="${date}" aria-pressed="${date === selected}"
+      aria-label="${esc(dayLong(date))}${date === t ? ', today' : ''}, ${n ? `${n} event${n === 1 ? '' : 's'}` : 'no events'}">
+      <span class="num">${d}</span>${n ? `<span class="dots" aria-hidden="true">${n > 3 ? `<i></i><i></i><i></i><b>+</b>` : '<i></i>'.repeat(n)}</span>` : ''}</button>`);
+  }
+  const dayEvents = selected ? events.filter((e) => onDate(e, selected)) : [];
+  return `
+    ${peopleFilters() ? `<div class="filters"><div class="chips">${peopleFilterToggle()}</div>${peopleFilterPanel()}</div>` : ''}
+    <div class="month-nav">
+      <button class="icon-btn" data-action="month-step" data-value="-1" aria-label="Previous month">‹</button>
+      <h2 class="month-title" aria-live="polite">${esc(monthLong(first))}</h2>
+      <button class="icon-btn" data-action="month-step" data-value="1" aria-label="Next month">›</button>
+    </div>
+    <div class="grid" role="group" aria-label="${esc(monthLong(first))}">
+      ${['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((w, i) => `<span class="dow" aria-hidden="true">${w}</span>`).join('')}
+      ${cells.join('')}
+    </div>
+    ${month !== t.slice(0, 7) ? '<button class="btn outline wide" data-action="month-today">Back to this month</button>' : ''}
+    ${selected ? `<section class="day-group">${dayHeading(selected)}${dayEvents.length
+      ? `<ul class="cards">${dayEvents.map(eventCard).join('')}</ul>`
+      : '<p class="muted pad-s">No events on this day.</p>'}</section>` : '<p class="muted pad-s">Tap a day to see its events.</p>'}`;
+}
+
+function viewPlan() {
+  const d = state.data;
+  const plans = d.plans;
+  const current = plans.find((p) => p.sunday === state.planSunday) || plans.find((p) => p.sunday === d.nextPlanSunday) || plans[0];
+  const md = (date) => dayShort(date).replace(/^\w+, /, '');
+  const range = (p) => (p.weekStart.slice(0, 7) === p.weekEnd.slice(0, 7)
+    ? `${md(p.weekStart)}–${Number(p.weekEnd.slice(8))}`
+    : `${md(p.weekStart)} – ${md(p.weekEnd)}`);
+  const label = (p, i) => (p.sunday === d.nextPlanSunday ? 'Next plan' : i === 0 ? 'This week' : 'Week after');
+  const sent = current.sendAt <= Date.now();
+  const sections = current.families.map((f) => {
+    const inner = f.count
+      ? f.days.map((day) => `<h4 class="plan-day">${esc(dayLong(day.date))}</h4><ul class="plan-list">${day.events.map((e) => `
+          <li class="${e.cancelled ? 'is-cancelled' : ''}">
+            <span class="plan-time">${esc(e.time)}</span>
+            <span class="plan-what"><span aria-hidden="true">${e.emoji}</span> ${esc(e.title)}${e.child ? ` <span class="muted">(${esc(e.child)})</span>` : ''}
+              ${e.cancelled ? '<span class="pill cancelled">Cancelled</span>' : ''}
+              ${e.venue ? `<span class="plan-venue">${esc(e.venue)}</span>` : ''}</span>
+            ${e.cancelled ? '' : dirLink(e.venue, e.address, 'Directions', 'dir small')}
+          </li>`).join('')}</ul>`).join('')
+      : '<p class="muted">No events this week</p>';
+    return `<section class="plan-family">${current.families.length > 1 ? `<h3 class="plan-family-name">${esc(f.name)}</h3>` : ''}${inner}</section>`;
+  }).join('');
+
+  let email = '';
+  if (d.emailEnabled) {
+    email = state.emailSent
+      ? `<div class="notice ok" role="status"><p class="notice-title">Check your inbox</p><p>Open the email from skcedule and press Confirm. Nothing is sent until you do.</p></div>`
+      : `<section class="panel"><h3>Get this plan by email</h3>
+          <form data-form="email" novalidate>
+            <label for="em">Email address</label>
+            <input id="em" name="email" type="email" autocomplete="email" inputmode="email" required>
+            <label class="check"><input type="checkbox" name="consent" required> <span>Yes, email me the weekly plan every Sunday. I can unsubscribe at any time.</span></label>
+            <p class="form-error" role="alert" hidden></p>
+            <button class="btn navy" type="submit">Send me a confirmation link</button>
+          </form></section>`;
+  }
+  return `
+    <div class="chips week-chips" role="group" aria-label="Week">
+      ${plans.map((p, i) => `<button class="chip two-line" data-action="plan-week" data-value="${p.sunday}" aria-pressed="${p.sunday === current.sunday}"><strong>${label(p, i)}</strong><span>${esc(range(p))}</span></button>`).join('')}
+    </div>
+    <div class="plan-head">
+      <h2>${esc(current.title)}</h2>
+      <p class="muted">${sent ? 'Went out' : 'Goes out'} ${esc(dayLong(current.sunday))} at 6:00 PM · ${esc(state.zone.label)}</p>
+    </div>
+    <div class="plan">${sections}</div>
+    <p class="small muted pad-s">Subscribed calendars get this plan as a Sunday 6 PM event with an alert. For last-minute changes, check this page.</p>
+    ${email}`;
+}
+
+function statusLine(s, now) {
+  if (s.kind === 'family') {
+    const feeds = (s.feeds || []).map((f) => `<li>${f.status === 'error' ? '⚠️' : '✓'} ${esc(f.name)} — ${f.status === 'error'
+      ? `couldn’t refresh; ${f.savedEvents} saved event${f.savedEvents === 1 ? '' : 's'} shown`
+      : f.lastOkAt ? `updated ${ago(f.lastOkAt, now)}` : 'waiting for first update'}</li>`).join('');
+    const head = s.status === 'error' ? `⚠️ ${esc(s.error)}` : `${s.savedEvents} event${s.savedEvents === 1 ? '' : 's'} · read live from this family’s calendar`;
+    return `<p class="src-status ${s.status}">${head}</p>${feeds ? `<ul class="src-feeds">${feeds}</ul>` : ''}`;
+  }
+  if (s.status === 'error') {
+    return `<p class="src-status error">⚠️ ${esc(s.error)} Showing ${s.savedEvents} saved event${s.savedEvents === 1 ? '' : 's'}${s.lastOkAt ? ` from ${esc(state.zone.stamp(s.lastOkAt))}` : ''}.</p>`;
+  }
+  return `<p class="src-status ok">✓ ${s.savedEvents} event${s.savedEvents === 1 ? '' : 's'} · ${s.lastOkAt ? `updated ${ago(s.lastOkAt, now)}` : 'waiting for first update'}</p>`;
+}
+
+export function sourceList(editing) {
+  const d = state.data;
+  const now = Date.now();
+  if (!d.sources.length) return '<p class="muted">No calendars are connected yet.</p>';
+  return `<ul class="sources">${d.sources.map((s) => `<li class="source">
+    <div class="source-head"><span class="source-icon" aria-hidden="true">${s.kind === 'family' ? '👪' : '🔗'}</span>
+      <div><p class="source-name">${esc(s.name)}</p>
+      <p class="small muted">${s.kind === 'family' ? 'Family calendar' : `Team calendar${s.child ? ` · ${esc(s.child)}` : ''}${s.host ? ` · ${esc(s.host)}` : ''}`}</p></div></div>
+    ${statusLine(s, now)}
+    ${editing ? `<div class="row">
+      <button class="btn small outline" data-action="refresh-source" data-value="${esc(s.id)}">Refresh now</button>
+      <button class="btn small outline" data-action="edit-source" data-value="${esc(s.id)}">Edit</button>
+      <button class="btn small danger-outline" data-action="remove-source" data-value="${esc(s.id)}">Remove</button></div>` : ''}
+  </li>`).join('')}</ul>`;
+}
+
+function viewManage() {
+  const d = state.data;
+  if (!d.editing) {
+    return `<div class="empty"><p class="empty-emoji" aria-hidden="true">🔒</p><h3>Editing is locked</h3>
+      <p>Enter the calendar’s editing password to add games and manage connected calendars.</p>
+      <button class="btn navy" data-action="unlock">Unlock editing</button></div>`;
+  }
+  const full = d.sources.length >= d.maxSources;
+  return `
+    <section class="panel">
+      <h2>Calendar details</h2>
+      <dl class="facts">
+        <div><dt>Name</dt><dd>${esc(d.calendar.name)}</dd></div>
+        <div><dt>Kids</dt><dd>${d.calendar.kids.length ? esc(d.calendar.kids.join(', ')) : '<span class="muted">None listed</span>'}</dd></div>
+        <div><dt>Time zone</dt><dd>${esc(state.zone.label)} <span class="muted">(${esc(d.calendar.tz)})</span></dd></div>
+      </dl>
+      <button class="btn outline" data-action="edit-calendar">Edit details</button>
+      <p class="small muted">Changing these never changes the viewing link or anyone’s subscription.</p>
+    </section>
+    <section class="panel">
+      <h2>Connected calendars <span class="tally">${d.sources.length} of ${d.maxSources}</span></h2>
+      ${sourceList(true)}
+      ${full ? `<p class="notice warn">This calendar has the most connections it can hold (${d.maxSources}). Remove one to add another.</p>` : `<div class="stack">
+        <button class="btn navy" data-action="add-feed">Connect a team calendar</button>
+        <button class="btn outline" data-action="add-family">Add a family’s skcedule</button></div>`}
+    </section>
+    <section class="panel">
+      <h2>Password &amp; recovery</h2>
+      <p>${d.hasRecoveryCode ? 'A recovery code is saved for this calendar.' : '<strong>This calendar has no recovery code yet.</strong> Create one so you can reset a forgotten password.'}</p>
+      <div class="stack">
+        <button class="btn outline" data-action="change-password">Change editing password</button>
+        <button class="btn outline" data-action="new-recovery">${d.hasRecoveryCode ? 'Replace recovery code' : 'Create a recovery code'}</button>
+      </div>
+    </section>
+    <section class="panel">
+      <h2>Setup help</h2>
+      <p>Step-by-step help for sharing with parents, grandparents and relatives.</p>
+      <button class="btn outline" data-action="open-guide">Open setup guide</button>
+    </section>`;
+}
+
+// ---------- setup guide ----------
+
+export function checklist(key) {
+  return store.get(`check:${key}`, {});
+}
+
+function guideStep(n, title, body, done) {
+  return `<li class="step${done ? ' done' : ''}"><span class="step-n" aria-hidden="true">${done ? '✓' : n}</span>
+    <div class="step-body"><h3>${title}${done ? '<span class="sr"> (done)</span>' : ''}</h3>${body}</div></li>`;
+}
+
+function viewGuide() {
+  const d = state.data;
+  const key = d.calendar.key;
+  const mode = state.guideMode || (d.editing ? 'organizer' : 'viewer');
+  const checks = checklist(key);
+  const families = d.sources.filter((s) => s.kind === 'family');
+  const box = (id, label) => `<label class="check"><input type="checkbox" data-change="check" data-value="${id}" ${checks[id] ? 'checked' : ''}> <span>${label}</span></label>`;
+  let steps;
+  if (mode === 'organizer') {
+    if (!d.editing) {
+      steps = `<div class="empty"><p class="empty-emoji" aria-hidden="true">🔒</p><h3>Organizer steps need editing</h3><p>Unlock editing to connect calendars, or switch to “I’m viewing”.</p><button class="btn navy" data-action="unlock">Unlock editing</button></div>`;
+    } else {
+      steps = `<ol class="steps">
+        ${guideStep(1, 'Add each family’s viewing link', `
+          <p>Ask each parent for the view-only link from <em>Share calendar</em> in their skcedule, then paste it here. You never need their password.</p>
+          ${families.length ? `<ul class="mini">${families.map((f) => `<li>👪 ${esc(f.name)}</li>`).join('')}</ul>` : ''}
+          ${d.sources.length >= d.maxSources ? '<p class="small muted">This calendar is full (six connections).</p>' : '<button class="btn navy" data-action="add-family">Add a family</button>'}
+          <p class="small muted">Only one family? Skip this and <button class="linklike" data-action="add-event">add games</button> or <button class="linklike" data-action="add-feed">connect a team calendar</button> instead.</p>`, families.length > 0)}
+        ${guideStep(2, 'Preview the weekly plan', `
+          <p>Every Sunday at 6 PM, subscribers get one plan with a section for each family.</p>
+          <button class="btn outline" data-action="guide-plan">Preview the next plan</button>`, !!checks.previewed)}
+        ${guideStep(3, 'Send the viewing link', `
+          <p>Send one link to grandparents and relatives. They can view and subscribe without an account or password.</p>
+          <button class="btn gold" data-action="share">Share calendar</button>`, !!checks.shared)}
+        ${guideStep(4, 'Keep your recovery code safe', `
+          <p>${d.hasRecoveryCode ? 'You saved a recovery code at setup. It’s the only way to reset a forgotten password.' : 'This calendar has no recovery code yet.'}</p>
+          ${d.hasRecoveryCode ? '' : '<button class="btn outline" data-action="new-recovery">Create a recovery code</button>'}`, !!d.hasRecoveryCode)}
+      </ol>`;
+    }
+  } else {
+    const included = d.families.filter((f) => f.id !== 'self').map((f) => f.name);
+    steps = `<ol class="steps">
+      ${guideStep(1, 'Add this calendar to your phone', `
+        <p>Subscribe once and every game shows up in your own calendar app, with reminders.</p>
+        <button class="btn navy" data-action="subscribe">Add to my calendar</button>`, !!checks.subscribed)}
+      ${guideStep(2, 'Check for duplicates and alerts', `
+        <p>These are for you to tick off — skcedule can’t see inside your calendar app.</p>
+        ${box('subscribed', 'I subscribed to this calendar once.')}
+        ${d.calendar.combined ? box('removed', `I removed any separate subscriptions already included here${included.length ? ` (${esc(included.join(', '))})` : ''}, so events don’t show twice.`) : ''}
+        ${box('alerts', 'I checked that alerts are turned on for this calendar in my calendar app.')}
+        <p class="small muted">Saved on this device only.</p>`, !!(checks.subscribed && checks.alerts && (!d.calendar.combined || checks.removed)))}
+      ${guideStep(3, 'Save skcedule to your home screen', `
+        <p>Open the live schedule with one tap, like an app.</p>
+        ${isStandalone() ? '<p class="small muted">You’re already using the saved app.</p>' : '<button class="btn outline" data-action="install">Show me how</button>'}`, !!checks.installed || isStandalone())}
+    </ol>`;
+  }
+  return `
+    <h2>Setup guide</h2>
+    <div class="seg" role="group" aria-label="Who is setting up">
+      <button data-action="guide-mode" data-value="organizer" aria-pressed="${mode === 'organizer'}">I’m organizing</button>
+      <button data-action="guide-mode" data-value="viewer" aria-pressed="${mode === 'viewer'}">I’m viewing</button>
+    </div>
+    ${steps}
+    <button class="btn navy wide" data-action="finish-guide">Finish and go to the calendar</button>`;
+}
+
+// ---------- pages ----------
+
+export function viewCalendar() {
+  const d = state.data;
+  const tabs = [['upcoming', 'Upcoming'], ['month', 'Month'], ['plan', 'Weekly plan']];
+  if (d.editing) tabs.push(['manage', 'Manage']);
+  const tab = state.tab;
+  const body = tab === 'month' ? viewMonth() : tab === 'plan' ? viewPlan() : tab === 'manage' ? viewManage() : tab === 'guide' ? viewGuide() : viewUpcoming();
+  const viewerSources = !d.editing && d.sources.length && tab === 'upcoming'
+    ? `<details class="panel quiet"><summary>Where these events come from</summary>${sourceList(false)}</details>` : '';
+  return `
+    <header class="top">
+      <div class="top-row">
+        <a class="brand" href="/" data-link aria-label="skcedule home">${SHIELD}${WORDMARK}</a>
+        ${d.editing
+    ? '<button class="lock-btn on" data-action="lock"><span aria-hidden="true">✏️</span> Editing · Lock</button>'
+    : '<button class="lock-btn quiet" data-action="unlock" aria-label="View only. Unlock editing"><span aria-hidden="true">🔒</span> Unlock</button>'}
+      </div>
+      <h1>${esc(d.calendar.name)}</h1>
+      <p class="top-sub">Times shown in ${esc(state.zone.label)}</p>
+      <div class="top-actions">
+        <button class="btn gold" data-action="share">Share calendar</button>
+        <button class="btn outline-light" data-action="subscribe">Add to my calendar</button>
+      </div>
+    </header>
+    <main id="main" class="cal-main" tabindex="-1">
+      <div class="tabs" role="tablist" aria-label="Calendar views">
+        ${tabs.map(([id, label]) => `<button role="tab" id="tab-${id}" data-action="tab" data-value="${id}" aria-selected="${tab === id}" aria-controls="panel" tabindex="${tab === id ? 0 : -1}">${label}</button>`).join('')}
+      </div>
+      <div id="panel" class="tab-panel" ${tab === 'guide' ? 'role="region" aria-label="Setup guide"' : `role="tabpanel" aria-labelledby="tab-${tab}"`}>
+        ${body}
+        ${viewerSources}
+      </div>
+    </main>
+    <footer class="foot">
+      <button class="linklike" data-action="open-guide">Setup guide</button>
+      <button class="linklike" data-action="install">Save as app</button>
+      <button class="linklike" data-action="reload">Refresh</button>
+      <p class="small">Events update here first. Calendar apps can take a few hours to catch up.</p>
+    </footer>
+    ${d.editing && (tab === 'upcoming' || tab === 'month') ? '<button class="fab" data-action="add-event"><span aria-hidden="true">＋</span> Add event</button>' : ''}`;
+}
+
+export function viewHome() {
+  const recent = store.get('recent', []);
+  return `
+    <header class="hero">
+      <div class="hero-mark">${SHIELD}<p class="wordmark big">${MARK}</p></div>
+      <h1>Every game.<br>One family calendar.</h1>
+      <p class="hero-sub">Put the kids’ games, practices and events in one place. Relatives open a link to see when and where to show up — no account, no app store.</p>
+      <div class="stack">
+        <a class="btn gold" href="/new" data-link>Create your family calendar</a>
+        <a class="btn outline-light" href="/new?for=grandparents" data-link>Set up for grandparents</a>
+      </div>
+    </header>
+    <main id="main" tabindex="-1">
+      ${recent.length ? `<section class="panel"><h2>On this device</h2><ul class="recent">${recent.map((r) => `<li><a href="/c/${esc(r.key)}" data-link><span aria-hidden="true">🗓️</span> ${esc(r.name)}</a></li>`).join('')}</ul></section>` : ''}
+      <section class="panel">
+        <h2>Have a calendar link?</h2>
+        <form data-form="open-link" novalidate>
+          <label for="open-link">Paste the viewing link someone sent you</label>
+          <input id="open-link" name="link" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://…/c/…">
+          <p class="form-error" role="alert" hidden></p>
+          <button class="btn navy" type="submit">Open calendar</button>
+        </form>
+      </section>
+      <section class="panel how">
+        <h2>How it works</h2>
+        <ol class="plain">
+          <li><span aria-hidden="true">🏀</span><div><strong>Add games</strong> or connect a team’s calendar feed.</div></li>
+          <li><span aria-hidden="true">📣</span><div><strong>Share one view-only link.</strong> Viewers never need a password.</div></li>
+          <li><span aria-hidden="true">👵</span><div><strong>Combine families</strong> so grandparents get one weekly plan.</div></li>
+        </ol>
+      </section>
+    </main>`;
+}
+
+export function timeZoneOptions(selected) {
+  let zones = [];
+  try { zones = Intl.supportedValuesOf('timeZone'); } catch { zones = []; }
+  const common = ['America/New_York', 'America/Chicago', 'America/Denver', 'America/Phoenix', 'America/Los_Angeles', 'America/Anchorage', 'Pacific/Honolulu'];
+  const names = { 'America/New_York': 'Eastern', 'America/Chicago': 'Central', 'America/Denver': 'Mountain', 'America/Phoenix': 'Arizona', 'America/Los_Angeles': 'Pacific', 'America/Anchorage': 'Alaska', 'Pacific/Honolulu': 'Hawaii' };
+  if (selected && !zones.includes(selected) && !common.includes(selected)) zones.unshift(selected);
+  const opt = (z, label) => `<option value="${esc(z)}"${z === selected ? ' selected' : ''}>${esc(label)}</option>`;
+  return `<optgroup label="United States">${common.map((z) => opt(z, `${names[z]} (${z.split('/')[1].replace(/_/g, ' ')})`)).join('')}</optgroup>
+    <optgroup label="All time zones">${zones.filter((z) => !common.includes(z)).map((z) => opt(z, z.replace(/_/g, ' '))).join('')}</optgroup>`;
+}
+
+export function viewNew() {
+  const gp = state.route.grandparents;
+  let guess = 'America/New_York';
+  try { guess = Intl.DateTimeFormat().resolvedOptions().timeZone || guess; } catch { /* default */ }
+  return `
+    <header class="top slim">
+      <div class="top-row"><a class="brand" href="/" data-link aria-label="skcedule home">${SHIELD}${WORDMARK}</a></div>
+      <h1>${gp ? 'Set up for grandparents' : 'Create your family calendar'}</h1>
+      <p class="top-sub">${gp ? 'You’ll make one combined calendar, then add each family’s viewing link. Grandparents only ever need the link you send them.' : 'About three minutes. Relatives won’t need an account or password to view it.'}</p>
+    </header>
+    <main id="main" tabindex="-1">
+      <form class="panel" data-form="create" novalidate>
+        <label for="c-name">Calendar name</label>
+        <input id="c-name" name="name" type="text" maxlength="80" required autocomplete="off" placeholder="${gp ? 'Grandkids’ games' : 'Miller family'}">
+        ${gp ? '<input type="hidden" name="kids" value="">' : `<label for="c-kids">Kids’ names <span class="opt">optional</span></label>
+        <input id="c-kids" name="kids" type="text" autocomplete="off" placeholder="Ava, Ben" aria-describedby="c-kids-h">
+        <p class="hint" id="c-kids-h">Separate names with commas. They become quick filters.</p>`}
+        <label for="c-tz">${gp ? 'Time zone for the weekly plan' : 'Family time zone'}</label>
+        <select id="c-tz" name="tz" required>${timeZoneOptions(guess)}</select>
+        <label for="c-pw">Editing password</label>
+        <input id="c-pw" name="password" type="password" minlength="8" required autocomplete="new-password" aria-describedby="c-pw-h">
+        <p class="hint" id="c-pw-h">At least 8 characters. Only people who edit need it.</p>
+        <label for="c-pw2">Type the password again</label>
+        <input id="c-pw2" name="password2" type="password" minlength="8" required autocomplete="new-password">
+        <p class="form-error" role="alert" hidden></p>
+        <button class="btn navy wide" type="submit">Create calendar</button>
+      </form>
+    </main>`;
+}
+
+export function viewCode() {
+  const c = state.codeScreen;
+  return `
+    <header class="top slim">
+      <div class="top-row"><span class="brand">${SHIELD}${WORDMARK}</span></div>
+      <h1>${esc(c.title)}</h1>
+      <p class="top-sub">This code is the only way to reset a forgotten editing password. It is shown once.</p>
+    </header>
+    <main id="main" tabindex="-1">
+      <section class="panel">
+        <h2>Your recovery code</h2>
+        <p class="code" id="recovery-code">${esc(c.code)}</p>
+        <div class="row">
+          <button class="btn outline" data-action="copy-code">Copy code</button>
+          <button class="btn outline" data-action="download-code">Download as a file</button>
+        </div>
+        <p class="small muted">Keep it somewhere private, like a password manager or a printed note. Don’t share it with viewers.</p>
+        <label class="check"><input type="checkbox" data-change="code-saved"> <span>I saved my recovery code somewhere safe.</span></label>
+        <button class="btn navy wide" data-action="code-done" disabled>Continue</button>
+      </section>
+    </main>`;
+}
+
+export function viewEmailPage(info, done) {
+  const kind = state.route.kind;
+  let body;
+  if (done) {
+    body = kind === 'confirm'
+      ? `<h2>You’re confirmed ✓</h2><p>The weekly plan for <strong>${esc(done.calendarName)}</strong> will arrive each Sunday evening.</p>`
+      : `<h2>You’re unsubscribed</h2><p>You won’t get the weekly email for <strong>${esc(done.calendarName)}</strong> any more. Any calendar-app subscription you set up is unchanged.</p>`;
+    body += `<a class="btn navy" href="/c/${esc(done.key)}" data-link>Open the calendar</a>`;
+  } else if (info && info.error) {
+    body = `<h2>This link can’t be used</h2><p>${esc(info.error)}</p><a class="btn outline" href="/" data-link>Go to skcedule</a>`;
+  } else if (info) {
+    body = kind === 'confirm'
+      ? `<h2>Confirm your weekly email</h2><p>Send the weekly plan for <strong>${esc(info.calendarName)}</strong> to <strong>${esc(info.email)}</strong> every Sunday?</p>
+         <p class="form-error" role="alert" hidden></p><button class="btn navy" data-action="email-go">Yes, confirm</button>`
+      : `<h2>Stop the weekly email?</h2><p>Stop sending the weekly plan for <strong>${esc(info.calendarName)}</strong> to <strong>${esc(info.email)}</strong>?</p>
+         <p class="small muted">This only stops the email. Calendar-app subscriptions are not changed.</p>
+         <p class="form-error" role="alert" hidden></p><button class="btn navy" data-action="email-go">Yes, unsubscribe</button>`;
+  } else {
+    body = '<p>Checking your link…</p>';
+  }
+  return `
+    <header class="top slim"><div class="top-row"><a class="brand" href="/" data-link aria-label="skcedule home">${SHIELD}${WORDMARK}</a></div>
+      <h1>Weekly email</h1></header>
+    <main id="main" tabindex="-1"><section class="panel">${body}</section></main>`;
+}
+
+export function viewProblem(title, message, retry) {
+  return `
+    <header class="top slim"><div class="top-row"><a class="brand" href="/" data-link aria-label="skcedule home">${SHIELD}${WORDMARK}</a></div>
+      <h1>${esc(title)}</h1></header>
+    <main id="main" tabindex="-1"><section class="panel">
+      <p>${esc(message)}</p>
+      <div class="stack">${retry ? '<button class="btn navy" data-action="reload">Try again</button>' : ''}
+      <a class="btn outline" href="/" data-link>Go to skcedule home</a></div>
+    </section></main>`;
+}
+
+export function viewLoading() {
+  return `<main id="main" class="boot" tabindex="-1"><p class="boot-mark">${MARK}</p><p>Loading the schedule…</p></main>`;
+}
+
+export { TYPES };
