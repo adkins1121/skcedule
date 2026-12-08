@@ -22,7 +22,7 @@ function parseRoute() {
   let m;
   if ((m = /^\/c\/([A-Za-z0-9_-]{20,40})$/.exec(path))) return { name: 'cal', key: m[1] };
   if (path === '/new') return { name: 'new', grandparents: params.get('for') === 'grandparents' };
-  if ((m = /^\/email\/(confirm|unsubscribe)$/.exec(path))) return { name: 'email', kind: m[1], token: params.get('t') || '' };
+  if ((m = /^\/email\/(confirm|unsubscribe|links)$/.exec(path))) return { name: 'email', kind: m[1], token: params.get('t') || '' };
   if (path === '/') return { name: 'home' };
   return { name: 'missing' };
 }
@@ -61,7 +61,9 @@ async function onRoute() {
     render();
   } else {
     state.data = null;
+    state.findSent = false;
     render();
+    if (state.route.name === 'home') loadConfig();
   }
   window.scrollTo(0, 0);
   $('#main')?.focus({ preventScroll: true });
@@ -80,6 +82,24 @@ function resetFilters() {
 }
 
 const calApi = () => `/api/c/${state.route.key}`;
+
+// The home page offers “Lost your link?” only when the server can send email.
+async function loadConfig() {
+  if (state.config) return;
+  try {
+    state.config = await api('GET', '/api/config');
+  } catch {
+    return; // the form stays hidden; everything else on the page works
+  }
+  if (state.route.name !== 'home' || !state.config.emailEnabled || $('#dialog').open) return;
+  // Re-render to show the form, keeping anything already typed into the link box.
+  const typed = $('#open-link')?.value || '';
+  const focused = document.activeElement === $('#open-link');
+  render();
+  const box = $('#open-link');
+  if (box && typed) box.value = typed;
+  if (box && focused) box.focus({ preventScroll: true });
+}
 
 async function loadCalendar({ quiet = false } = {}) {
   try {
@@ -129,7 +149,7 @@ function render() {
     title = 'Create a calendar · skcedule';
   } else if (r.name === 'email') {
     html = viewEmailPage(emailInfo, emailDone);
-    title = 'Weekly email · skcedule';
+    title = `${r.kind === 'links' ? 'Calendar link' : 'Weekly email'} · skcedule`;
   } else if (r.name === 'cal') {
     if (state.data) {
       html = viewCalendar();
@@ -479,6 +499,19 @@ function showRecoveryForm() {
     </form>`));
 }
 
+function showLinkEmailForm() {
+  const saved = state.data.linkEmail;
+  openDialog(sheet(saved ? 'Change the email address' : 'Save an email address', `
+    <p>If this calendar’s link is ever lost, skcedule can send it to this address. We’ll email a confirmation first.</p>
+    <form data-form="link-email" novalidate>
+      <label for="le-email">Your email address</label>
+      <input id="le-email" name="email" type="email" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck="false" required placeholder="you@example.com" autofocus>
+      <p class="form-error" role="alert" hidden></p>
+      <button class="btn navy wide" type="submit">Send confirmation email</button>
+    </form>
+    <p class="small muted">${saved ? `This replaces ${esc(saved.email)}. ` : ''}The address is used only to send this calendar’s link. Viewers never see it.</p>`));
+}
+
 function confirmDialog(title, message, action, value, label, danger = true) {
   openDialog(sheet(title, `<p>${message}</p>
     <div class="stack"><button class="btn ${danger ? 'danger' : 'navy'}" data-action="${action}" data-value="${esc(value)}" data-confirmed="1">${label}</button>
@@ -609,6 +642,14 @@ const actions = {
   'edit-calendar': () => showCalendarForm(),
   'change-password': () => showPasswordForm(),
   'new-recovery': () => showRecoveryForm(),
+  'link-email': () => (state.data.editing ? showLinkEmailForm() : showUnlock()),
+  'remove-link-email': (el) => {
+    if (!el.dataset.confirmed) {
+      return confirmDialog('Remove the email address?', 'skcedule will no longer be able to email you this calendar’s link. Nothing else changes.', 'remove-link-email', '', 'Remove the address');
+    }
+    return run(() => api('DELETE', `${calApi()}/link-email`), { success: 'Email address removed' }).then((r) => r && closeDialog());
+  },
+  'find-again': () => { state.findSent = false; render(); $('#find-email')?.focus(); },
 
   'open-guide': () => setTab('guide'),
   'guide-mode': (el) => { state.guideMode = el.dataset.value; render(); },
@@ -798,6 +839,26 @@ const forms = {
     const f = fields(form);
     const res = await run(() => api('POST', `${calApi()}/recovery-code`, { password: f.password }));
     if (res) showCode(res.recoveryCode, 'Save your new recovery code', '');
+  },
+
+  'link-email': async (form) => {
+    const f = fields(form);
+    const res = await run(() => api('PUT', `${calApi()}/link-email`, { email: f.email }), {
+      success: (r) => (r.linkEmail.confirmed ? 'That address is already confirmed' : 'Check your inbox to confirm the address'),
+    });
+    if (res) closeDialog();
+  },
+
+  'find-calendars': async (form) => {
+    const f = fields(form);
+    try {
+      await api('POST', '/api/find-calendars', { email: f.email });
+      state.findSent = true;
+      render();
+      $('#main')?.focus({ preventScroll: true });
+    } catch (err) {
+      dialogError(err.message);
+    }
   },
 
   email: async (form) => {

@@ -7,7 +7,7 @@
 //   PUBLIC_ORIGIN               optional: the site's own address, e.g. https://www.example.com. Other hosts
 //                               redirect to it, and email links use it (default: the Railway domain)
 import { createServer } from 'node:http';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { handleRequest } from './src/app.js';
 import { embeddedAssets } from './src/static.js';
@@ -19,7 +19,11 @@ const dataDir = process.env.DATA_DIR || process.env.RAILWAY_VOLUME_MOUNT_PATH ||
 mkdirSync(dataDir, { recursive: true });
 
 const db = new SqliteD1(join(dataDir, 'skedule.db'));
-db.exec(readFileSync(new URL('./migrations/0001_init.sql', import.meta.url), 'utf8'));
+// Every migration is idempotent (CREATE … IF NOT EXISTS), so all of them run at each start.
+const migrationsDir = new URL('./migrations/', import.meta.url);
+for (const file of readdirSync(migrationsDir).filter((f) => f.endsWith('.sql')).sort()) {
+  db.exec(readFileSync(new URL(file, migrationsDir), 'utf8'));
+}
 
 const env = {
   DB: db,
