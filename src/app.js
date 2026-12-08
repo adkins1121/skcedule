@@ -164,6 +164,9 @@ async function api(request, env, url, method, ctx) {
   if (parts[0] === 'calendars' && parts.length === 1 && method === 'POST') {
     const fields = calendarFields(body);
     checkPasswordRules(body.password);
+    // Optional: an address to send the link to if it is ever lost. Checked before anything is created.
+    const wantsEmail = mailEnabled(env) && typeof body.email === 'string' && body.email.trim() !== '';
+    if (wantsEmail) normalizeEmail(body.email);
     await limitAction(db, `create:${ip}`, 20, 3600000, nowMs, 'Too many calendars were created from this connection. Try again in an hour.');
     const pw = await newPasswordRecord(body.password);
     const recoveryCode = newRecoveryCode();
@@ -174,8 +177,20 @@ async function api(request, env, url, method, ctx) {
     ).bind(cal.id, cal.view_key, cal.name, JSON.stringify(cal.kids), cal.tz, pw.pw_hash, pw.pw_salt, pw.pw_iter,
       await hashRecoveryCode(recoveryCode), nowMs, nowMs).run();
     const cookie = await createSession(db, cal, nowMs);
+    // A problem sending the confirmation never undoes the calendar; the address can be saved again in Manage.
+    let linkEmail;
+    let emailError;
+    if (wantsEmail) {
+      try {
+        linkEmail = await saveLinkEmail(db, env, cal, body, url.origin, nowMs);
+      } catch (err) {
+        if (!(err instanceof HttpError)) throw err;
+        await removeLinkEmail(db, cal);
+        emailError = err.message;
+      }
+    }
     // The response carries the viewing key and the one-time recovery code — never a reusable editing URL.
-    return json({ key: cal.view_key, recoveryCode }, 201, { 'set-cookie': cookie });
+    return json({ key: cal.view_key, recoveryCode, linkEmail, emailError }, 201, { 'set-cookie': cookie });
   }
 
   if (parts[0] === 'family-preview' && method === 'GET') {

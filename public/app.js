@@ -63,7 +63,7 @@ async function onRoute() {
     state.data = null;
     state.findSent = false;
     render();
-    if (state.route.name === 'home') loadConfig();
+    if (state.route.name === 'home' || state.route.name === 'new') loadConfig();
   }
   window.scrollTo(0, 0);
   $('#main')?.focus({ preventScroll: true });
@@ -91,14 +91,17 @@ async function loadConfig() {
   } catch {
     return; // the form stays hidden; everything else on the page works
   }
-  if (state.route.name !== 'home' || !state.config.emailEnabled || $('#dialog').open) return;
-  // Re-render to show the form, keeping anything already typed into the link box.
-  const typed = $('#open-link')?.value || '';
-  const focused = document.activeElement === $('#open-link');
+  const name = state.route.name;
+  if ((name !== 'home' && name !== 'new') || !state.config.emailEnabled || state.codeScreen || $('#dialog').open) return;
+  // Re-render to show the email fields, keeping anything already typed and where the cursor is.
+  const typed = new Map($$('#app input[id], #app select[id]').map((el) => [el.id, el.value]));
+  const focusId = document.activeElement && document.activeElement.id;
   render();
-  const box = $('#open-link');
-  if (box && typed) box.value = typed;
-  if (box && focused) box.focus({ preventScroll: true });
+  for (const [id, value] of typed) {
+    const el = document.getElementById(id);
+    if (el) el.value = value;
+  }
+  if (focusId && typed.has(focusId)) document.getElementById(focusId)?.focus({ preventScroll: true });
 }
 
 async function loadCalendar({ quiet = false } = {}) {
@@ -538,9 +541,9 @@ async function run(fn, { reload = true, success } = {}) {
   }
 }
 
-function showCode(code, title, next) {
+function showCode(code, title, next, note = null) {
   closeDialog();
-  state.codeScreen = { code, title, next };
+  state.codeScreen = { code, title, next, note };
   render();
   window.scrollTo(0, 0);
   $('#main')?.focus({ preventScroll: true });
@@ -740,7 +743,7 @@ const forms = {
     if (!f.name) return dialogError('Give the calendar a name.');
     if (!passwordsMatch(f, 'password')) return null;
     try {
-      const res = await api('POST', '/api/calendars', { name: f.name, kids: f.kids || '', tz: f.tz, password: f.password });
+      const res = await api('POST', '/api/calendars', { name: f.name, kids: f.kids || '', tz: f.tz, password: f.password, email: f.email || undefined });
       const grandparents = state.route.grandparents;
       history.replaceState({}, '', `/c/${res.key}`);
       state.route = { name: 'cal', key: res.key };
@@ -748,7 +751,12 @@ const forms = {
       state.tab = 'upcoming';
       state.data = null;
       await loadCalendar();
-      showCode(res.recoveryCode, 'Calendar created — save your recovery code', grandparents ? 'guide' : '');
+      const note = res.linkEmail
+        ? { kind: 'info', text: `We emailed ${res.linkEmail.email}. Open that email and confirm your address, so we can send you this calendar’s link if you ever lose it.` }
+        : res.emailError
+          ? { kind: 'warn', text: `Your calendar was created, but your email address wasn’t saved: ${res.emailError} You can save it later in Manage.` }
+          : null;
+      showCode(res.recoveryCode, 'Calendar created — save your recovery code', grandparents ? 'guide' : '', note);
     } catch (err) {
       dialogError(err.message);
     }

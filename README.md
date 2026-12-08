@@ -21,7 +21,7 @@ npm run dev          # http://127.0.0.1:8787  (the local database sets itself up
 ## Check it
 
 ```sh
-npm test                                              # 51 server tests (node:test, in-memory SQLite)
+npm test                                              # 53 server tests (node:test, in-memory SQLite)
 BASE=http://127.0.0.1:8787 node scripts/e2e.mjs       # 17 browser journeys (needs Playwright + npm run dev)
 BASE=http://127.0.0.1:8787 KEY=<calendar key> node scripts/a11y.mjs   # axe-core scan of 24 screens
 ```
@@ -51,8 +51,8 @@ Email on Railway needs only two service variables, `RESEND_API_KEY` and `MAIL_FR
 on a domain verified with [Resend](https://resend.com)). Setting them turns on two things:
 
 - **Weekly email.** The server checks hourly and uses the Railway domain (or `PUBLIC_ORIGIN`) in email links.
-- **Email me my calendar links.** An editor saves one address in Manage → "If you lose the link" and
-  confirms it from their inbox. After that, typing the address into "Lost your link?" on the home page
+- **Email me my calendar links.** An editor saves one address when creating the calendar (optional
+  field) or later in Manage → "If you lose the link", and confirms it from their inbox. After that, typing the address into "Lost your link?" on the home page
   emails the viewing link of every calendar it is saved on. Links only go to the saved inbox, the page
   answers the same way for known and unknown addresses, and requests are limited per address and per
   connection. Until the two variables are set, these screens stay hidden.
