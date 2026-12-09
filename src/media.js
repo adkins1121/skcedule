@@ -16,12 +16,13 @@ export const MEDIA_TYPES = {
   '.png': 'image/png',
   '.webp': 'image/webp',
   '.vtt': 'text/vtt; charset=utf-8',
+  '.srt': 'text/plain; charset=utf-8',
 };
 
 const PREFIX = '/media/';
 // One flat folder of plainly named files: no subfolders, no dot-files, nothing to escape with.
 const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
-const CACHE_CONTROL = 'public, max-age=86400';
+const CACHE_CONTROL = 'public, max-age=604800';
 
 export function isMediaPath(url) {
   return typeof url === 'string' && url.startsWith(PREFIX);

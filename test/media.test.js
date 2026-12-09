@@ -20,6 +20,7 @@ before(async () => {
   writeFileSync(join(mediaDir, 'clip.mp4'), VIDEO);
   writeFileSync(join(mediaDir, 'poster.jpg'), Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
   writeFileSync(join(mediaDir, 'clip.vtt'), 'WEBVTT\n\n00:00.000 --> 00:01.000\nHi\n');
+  writeFileSync(join(mediaDir, 'clip.srt'), '1\n00:00:00,000 --> 00:00:01,000\nHi\n');
   writeFileSync(join(mediaDir, 'notes.txt'), 'not a media type');
   writeFileSync(join(root, 'secret.mp4'), 'outside the media folder');
   server = createServer((req, res) => serveMedia(req, res, mediaDir));
@@ -62,6 +63,7 @@ test('MEDIA-01: GET serves the whole file with type, length, ranges and caching 
   const vtt = await raw('GET', '/media/clip.vtt');
   assert.equal(vtt.headers['content-type'], 'text/vtt; charset=utf-8');
   assert.ok(vtt.body.toString().startsWith('WEBVTT'));
+  assert.equal((await raw('GET', '/media/clip.srt')).headers['content-type'], 'text/plain; charset=utf-8');
 });
 
 test('MEDIA-02: Range requests get 206 Partial Content with the exact bytes', async () => {
