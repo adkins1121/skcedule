@@ -23,6 +23,7 @@ const close = async () => { await page.getByRole('button', { name: 'Close' }).cl
 
 await page.goto(BASE + '/'); await scan('home');
 await page.goto(BASE + '/new'); await page.getByLabel('Calendar name').waitFor(); await scan('create');
+await page.goto(BASE + '/new?with=link'); await page.getByLabel('Calendar link').waitFor(); await scan('create with link');
 await page.goto(BASE + '/new?for=grandparents'); await page.getByLabel('Calendar name').waitFor(); await scan('create (grandparents)');
 await page.goto(`${BASE}/c/${KEY}`); await page.getByRole('tab', { name: 'Upcoming' }).waitFor(); await scan('upcoming (viewer)');
 await page.locator('.card-main').first().click(); await page.waitForTimeout(150); await scan('event details'); await close();

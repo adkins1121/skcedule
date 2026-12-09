@@ -1,5 +1,5 @@
 // Page rendering. Every function returns an HTML string built from `state`.
-import { esc, typeOf, TYPES, addDays, weekdayOf, dayShort, dayLong, monthLong, ago, directionsUrl, store, isStandalone } from './ui.js';
+import { esc, typeOf, TYPES, addDays, weekdayOf, dayShort, dayLong, monthLong, ago, directionsUrl, store, isStandalone, canReadClipboard } from './ui.js';
 
 export const PAGE_SIZE = 30;
 
@@ -21,6 +21,7 @@ export const state = {
   emailSent: false,
   config: null,        // { emailEnabled } once loaded
   findSent: false,     // “Lost your link?” form was submitted
+  link: { value: '', status: null }, // “Create with Link”: pasted link and what the check found
 };
 
 export const SHIELD = `<svg class="shield" viewBox="0 0 64 72" aria-hidden="true" focusable="false">
@@ -594,8 +595,10 @@ export function viewHome() {
       <p class="hero-sub">Put the kids’ games, practices and events in one place. Relatives open a link to see when and where to show up — no account, no app store.</p>
       <div class="stack">
         <a class="btn gold" href="/new" data-link>Create your family calendar</a>
+        <button class="btn outline-light" type="button" data-action="create-with-link" aria-describedby="link-how">Create with Link</button>
         <a class="btn outline-light" href="/new?for=grandparents" data-link>Set up for grandparents</a>
       </div>
+      <p class="hero-how" id="link-how"><strong>Already have a team calendar?</strong> Go to your team’s calendar app, copy its iCal or sharing link, then come back and tap Create with Link.</p>
     </header>
     <main id="main" tabindex="-1">
       ${recent.length ? `<section class="panel"><h2>On this device</h2><ul class="recent">${recent.map((r) => `<li><a href="/c/${esc(r.key)}" data-link><span aria-hidden="true">🗓️</span> ${esc(r.name)}</a></li>`).join('')}</ul></section>` : ''}
@@ -641,10 +644,44 @@ export function timeZoneOptions(selected) {
     <optgroup label="All time zones">${zones.filter((z) => !common.includes(z)).map((z) => opt(z, z.replace(/_/g, ' '))).join('')}</optgroup>`;
 }
 
+export function linkStatus() {
+  const s = state.link.status;
+  return s ? `<p class="notice ${s.kind}">${esc(s.text)}</p>` : '';
+}
+
+function viewNewWithLink(guess) {
+  return `
+    <header class="top slim">
+      <div class="top-row"><a class="brand" href="/" data-link aria-label="skcedule home">${SHIELD}${WORDMARK}</a></div>
+      <h1>Create with a link</h1>
+      <p class="top-sub">Copy the iCal or sharing link in your team’s calendar app, then paste it here. Its events will be on your new calendar and stay up to date.</p>
+    </header>
+    <main id="main" tabindex="-1">
+      <form class="panel" data-form="create-link" novalidate>
+        <label for="cl-link">Calendar link</label>
+        <input id="cl-link" name="link" type="text" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false" required value="${esc(state.link.value)}" placeholder="webcal:// or https://…" aria-describedby="cl-link-h" data-change="link-check">
+        <p class="hint" id="cl-link-h">Look for “Subscribe”, “Export” or “iCal link” in the team’s app (TeamSnap, GameChanger, a school calendar…).</p>
+        ${canReadClipboard() ? '<button class="btn outline" type="button" data-action="paste-link">Paste copied link</button>' : ''}
+        <div id="cl-status" role="status">${linkStatus()}</div>
+        <label for="cl-name">Calendar name</label>
+        <input id="cl-name" name="name" type="text" maxlength="80" required autocomplete="off" placeholder="Miller family">
+        <label for="cl-tz">Family time zone</label>
+        <select id="cl-tz" name="tz" required>${timeZoneOptions(guess)}</select>
+        <label for="cl-pw">Editing password</label>
+        <input id="cl-pw" name="password" type="password" minlength="8" required autocomplete="new-password" aria-describedby="cl-pw-h">
+        <p class="hint" id="cl-pw-h">At least 8 characters. Only people who edit need it.</p>
+        <label class="check"><input type="checkbox" data-change="show-password" data-value="cl-pw"> <span>Show password</span></label>
+        <p class="form-error" role="alert" hidden></p>
+        <button class="btn navy wide" type="submit">Create calendar</button>
+      </form>
+    </main>`;
+}
+
 export function viewNew() {
   const gp = state.route.grandparents;
   let guess = 'America/New_York';
   try { guess = Intl.DateTimeFormat().resolvedOptions().timeZone || guess; } catch { /* default */ }
+  if (state.route.withLink) return viewNewWithLink(guess);
   return `
     <header class="top slim">
       <div class="top-row"><a class="brand" href="/" data-link aria-label="skcedule home">${SHIELD}${WORDMARK}</a></div>

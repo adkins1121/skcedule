@@ -118,6 +118,8 @@ main:focus, h2:focus { outline: none; box-shadow: none; }
 .hero h1 { font-family: var(--slab); font-weight: 400; font-size: clamp(2rem, 8.5vw, 3rem); line-height: 1.08; margin-top: 22px; }
 .hero-sub { color: #d6ddee; margin-top: 12px; max-width: 44ch; }
 .hero .stack { margin-top: 22px; max-width: 420px; margin-left: 0; }
+.hero-how { color: #d6ddee; font-size: .9375rem; margin-top: 14px; max-width: 44ch; }
+.hero-how strong { color: #fff; }
 
 /* ---------- tabs ---------- */
 

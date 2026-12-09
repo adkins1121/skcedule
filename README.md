@@ -21,9 +21,9 @@ npm run dev          # http://127.0.0.1:8787  (the local database sets itself up
 ## Check it
 
 ```sh
-npm test                                              # 51 server tests (node:test, in-memory SQLite)
-BASE=http://127.0.0.1:8787 node scripts/e2e.mjs       # 17 browser journeys (needs Playwright + npm run dev)
-BASE=http://127.0.0.1:8787 KEY=<calendar key> node scripts/a11y.mjs   # axe-core scan of 24 screens
+npm test                                              # 56 server tests (node:test, in-memory SQLite)
+BASE=http://127.0.0.1:8787 node scripts/e2e.mjs       # 20 browser journeys (needs Playwright + npm run dev)
+BASE=http://127.0.0.1:8787 KEY=<calendar key> node scripts/a11y.mjs   # axe-core scan of 25 screens
 ```
 
 ## Deploy to Railway
@@ -115,6 +115,7 @@ The hourly job sends each calendar's plan once, after Sunday 6 PM in that calend
 | URL | Purpose |
 | --- | --- |
 | `/c/<key>` | View-only calendar page (the link people share) |
+| `/new?with=link` | “Create with Link”: paste a team iCal link (or a skcedule viewing link) and create a calendar with it already connected |
 | `/feed/<key>.ics` | Subscription feed with 1-hour alarms and Sunday 6 PM weekly plans |
 | `/feed/plain/<key>.ics` | Subscription feed without alarms or plans |
 | `/feed/<key>.ics?download=1` | One-time snapshot download |
