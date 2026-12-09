@@ -599,6 +599,17 @@ export function viewHome() {
     </header>
     <main id="main" tabindex="-1">
       ${recent.length ? `<section class="panel"><h2>On this device</h2><ul class="recent">${recent.map((r) => `<li><a href="/c/${esc(r.key)}" data-link><span aria-hidden="true">🗓️</span> ${esc(r.name)}</a></li>`).join('')}</ul></section>` : ''}
+      <section class="panel explainer" aria-labelledby="explainer-h">
+        <h2 id="explainer-h">New here? Watch the <span class="nowrap">1-minute</span> tour</h2>
+        <div class="video-frame">
+          <video controls playsinline preload="metadata" poster="/media/skcedule-explainer-poster.jpg" aria-labelledby="explainer-h" aria-describedby="explainer-d">
+            <source src="/media/skcedule-explainer.mp4" type="video/mp4">
+            <track kind="captions" src="/media/skcedule-explainer.vtt" srclang="en" label="English">
+            <p>Your browser can’t play this video. <a href="/media/skcedule-explainer.mp4">Download the 1-minute tour (MP4)</a>.</p>
+          </video>
+        </div>
+        <p class="hint" id="explainer-d">See how to make a calendar, add games and share one link with family. Captions are available from the player’s CC button.</p>
+      </section>
       <section class="panel">
         <h2>Have a calendar link?</h2>
         <form data-form="open-link" novalidate>

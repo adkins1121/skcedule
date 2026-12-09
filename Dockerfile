@@ -5,6 +5,8 @@ ENV NODE_ENV=production
 COPY package.json ./
 COPY migrations ./migrations
 COPY public ./public
+# The explainer video and its poster/captions: served from disk, kept out of the embedded bundle.
+COPY media ./media
 COPY scripts/embed-assets.mjs ./scripts/embed-assets.mjs
 COPY src ./src
 COPY server.js ./
