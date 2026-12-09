@@ -19,6 +19,7 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/feed/')) return; // private: network only
+  if (url.pathname.startsWith('/media/')) return; // video needs the browser's own Range requests: network only
 
   if (req.mode === 'navigate') {
     // Pages always load fresh; offline shows an explanation instead of a stale schedule.
