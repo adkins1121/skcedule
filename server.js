@@ -144,6 +144,14 @@ async function weeklyEmailTick() {
   }
 }
 const mailTimer = setInterval(weeklyEmailTick, 60 * 60 * 1000);
+
+// Counters that limit password guessing are keyed by internet address; expired ones are
+// cleared hourly so those addresses are not kept (see the privacy policy).
+const purgeTimer = setInterval(() => {
+  db.prepare('DELETE FROM rate_limits WHERE reset_at <= ?').bind(Date.now()).run()
+    .catch((err) => console.error('rate limit cleanup failed', err));
+}, 60 * 60 * 1000);
+purgeTimer.unref();
 mailTimer.unref();
 setTimeout(weeklyEmailTick, 60 * 1000).unref();
 
