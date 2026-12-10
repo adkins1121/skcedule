@@ -32,6 +32,7 @@ const env = {
   ASSETS: embeddedAssets,
   RESEND_API_KEY: process.env.RESEND_API_KEY,
   MAIL_FROM: process.env.MAIL_FROM,
+  MCP_ENABLED: process.env.MCP_ENABLED,
 };
 const ctx = { waitUntil: (p) => Promise.resolve(p).catch((err) => console.error('background task failed', err)) };
 
