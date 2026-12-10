@@ -54,6 +54,8 @@ await open('Change editing password'); await scan('password form'); await close(
 await open('Setup guide'); await scan('guide (organizer)');
 await page.goto(`${BASE}/c/AAAAAAAAAAAAAAAAAAAAAA`); await page.getByRole('heading', { name: 'Calendar not found' }).waitFor(); await scan('not found');
 await page.goto(`${BASE}/offline.html`); await scan('offline');
+await page.goto(`${BASE}/privacy`); await scan('privacy policy');
+await page.goto(`${BASE}/terms`); await scan('terms of use');
 await browser.close();
 console.log(total ? `\n${total} violation type(s) found.` : '\nNo violations detected by axe-core.');
 process.exit(total ? 1 : 0);

@@ -609,6 +609,8 @@ export function viewCalendar() {
       <button class="linklike" data-action="open-guide">Setup guide</button>
       <button class="linklike" data-action="install">Save as app</button>
       <button class="linklike" data-action="reload">Refresh</button>
+      <a href="/privacy">Privacy</a>
+      <a href="/terms">Terms</a>
       <p class="small">Events update here first. Calendar apps can take a few hours to catch up.</p>
     </footer>
     ${d.editing && (tab === 'upcoming' || tab === 'month') ? '<button class="fab" data-action="add-event"><span aria-hidden="true">＋</span> Add event</button>' : ''}`;
@@ -669,7 +671,11 @@ export function viewHome() {
           <li><span aria-hidden="true">👵</span><div><strong>Combine families</strong> so grandparents get one weekly plan.</div></li>
         </ol>
       </section>
-    </main>`;
+    </main>
+    <footer class="foot legal-foot">
+      <a href="/privacy">Privacy</a>
+      <a href="/terms">Terms</a>
+    </footer>`;
 }
 
 export function timeZoneOptions(selected) {
@@ -865,7 +871,7 @@ export function viewConnect(info) {
           <button class="btn navy" type="submit">Allow</button>
           <button class="btn outline" type="button" data-action="connect-deny">Don’t allow</button>
         </div>
-        <p class="small muted">You can stop it any time: open the calendar’s Manage tab and remove it under “Claude and ChatGPT”.</p>
+        <p class="small muted">You can stop it any time: open the calendar’s Manage tab and remove it under “Claude and ChatGPT”. See the <a href="/privacy">privacy policy</a>.</p>
       </form>
     </main>`;
 }

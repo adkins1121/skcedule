@@ -26,6 +26,8 @@ export const embeddedAssets = {
     }
     let path = new URL(request.url).pathname;
     if (path === '/') path = '/index.html';
+    // Plain pages such as /privacy and /terms are served from their .html files.
+    if (!Object.hasOwn(FILES, path) && Object.hasOwn(FILES, `${path.replace(/\/$/, '')}.html`)) path = `${path.replace(/\/$/, '')}.html`;
     if (!Object.hasOwn(FILES, path)) {
       // Unknown paths without a file extension are app routes: serve the app shell.
       if (/\.[a-z0-9]+$/i.test(path)) return new Response('Not found', { status: 404 });
