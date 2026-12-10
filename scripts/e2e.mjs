@@ -356,6 +356,17 @@ try {
     await org.page.getByRole('button', { name: 'Allow', exact: true }).click();
     await org.page.locator('.form-error', { hasText: 'isn’t a skcedule calendar link' }).waitFor();
     await org.page.getByLabel(/Or paste a different calendar/).fill('');
+    await org.page.getByLabel('Calendars opened on this device').selectOption(miller.key);
+    // View and edit asks for the editing password; a wrong one is refused on the page.
+    assert.equal(await org.page.locator('#cn-pw').isVisible(), false);
+    await org.page.getByLabel(/View and edit/).check();
+    await org.page.getByRole('button', { name: 'Allow', exact: true }).click();
+    await org.page.locator('.form-error', { hasText: 'Enter the editing password' }).waitFor();
+    await org.page.locator('#cn-pw').fill('not-the-password');
+    await org.page.getByRole('button', { name: 'Allow', exact: true }).click();
+    await org.page.locator('.form-error', { hasText: 'didn’t match' }).waitFor();
+    await org.page.locator('#cn-pw').fill('brand-new-pass');
+    await shot(org.page, '24b-connect-edit');
     await org.page.getByRole('button', { name: 'Allow', exact: true }).click();
     await org.page.getByRole('heading', { name: 'Back in the app' }).waitFor();
     const back = new URL(org.page.url());
@@ -363,7 +374,29 @@ try {
     const tok = await (await fetch(`${BASE}/oauth/token`, { method: 'POST', body: new URLSearchParams({ grant_type: 'authorization_code', code: back.searchParams.get('code'), code_verifier: verifier, client_id: reg.client_id, redirect_uri: 'http://localhost:6274/oauth/callback' }) })).json();
     const res = await (await fetch(`${BASE}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${tok.access_token}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'get_calendar', arguments: {} } }) })).json();
     assert.ok(res.result.structuredContent.name, 'the connected assistant can read the calendar');
-    step('assistant connection: approve screen, bad link message, Allow returns to the app, tools answer');
+    assert.equal(res.result.structuredContent.can_edit, true);
+    const tool = async (name, args) => (await (await fetch(`${BASE}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${tok.access_token}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name, arguments: args } }) })).json()).result;
+    const made = await tool('add_event', { title: 'Added by the assistant', date: ymd(5), start_time: '11:00', place: 'Town pool' });
+    assert.equal(made.isError, false);
+    step('assistant connection: approve screen, password for edit, Allow returns to the app, tools read and add');
+
+    // The organizer sees the new event and the connection in Manage, and removes it.
+    await org.page.goto(`${BASE}/c/${miller.key}`);
+    await org.page.getByText('Added by the assistant').first().waitFor();
+    const unlock = org.page.getByRole('button', { name: /View only/ });
+    if (await unlock.count()) { await unlock.first().click(); await org.page.getByLabel('Editing password').fill('brand-new-pass'); await org.page.getByRole('button', { name: 'Unlock', exact: true }).click(); }
+    await org.page.getByRole('tab', { name: 'Manage' }).click();
+    const panel = org.page.locator('section.panel', { hasText: 'Claude and ChatGPT' });
+    await panel.getByText('Can view and edit').waitFor();
+    assert.equal(await panel.locator('#mcp-address').inputValue(), `${BASE}/mcp`);
+    await panel.scrollIntoViewIfNeeded();
+    await shot(org.page, '26-manage-assistants');
+    await panel.getByRole('button', { name: 'Remove' }).click();
+    await org.page.locator('#dialog').getByRole('button', { name: 'Remove' }).click();
+    await panel.getByText('No assistants are connected.').waitFor();
+    const gone = await fetch(`${BASE}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${tok.access_token}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'ping' }) });
+    assert.equal(gone.status, 401);
+    step('Manage lists the connected assistant; Remove cuts it off at once');
 
     // A request that isn't valid is explained and goes nowhere; Don't allow returns a refusal.
     const fresh = await newPhone();

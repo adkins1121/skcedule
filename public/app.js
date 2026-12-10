@@ -715,6 +715,15 @@ const actions = {
     const s = state.data.sources.find((x) => x.id === el.dataset.value);
     if (s) (s.kind === 'family' ? showFamilyForm(s) : showFeedForm(s));
   },
+  'copy-assistant-address': () => copyText(state.data.assistants.address, 'Address copied'),
+  'remove-assistant': (el) => {
+    const c = state.data.assistants?.connections.find((x) => x.id === el.dataset.value);
+    if (!c) return null;
+    if (!el.dataset.confirmed) {
+      return confirmDialog(`Remove ${esc(c.app)}?`, 'It stops being able to read this calendar straight away. It can be connected again later.', 'remove-assistant', c.id, 'Remove');
+    }
+    return run(() => api('DELETE', `${calApi()}/assistants/${c.id}`), { success: 'Removed' }).then((r) => r && closeDialog());
+  },
   'remove-source': (el) => {
     const s = state.data.sources.find((x) => x.id === el.dataset.value);
     if (!s) return null;
@@ -779,6 +788,7 @@ const actions = {
 
 const changes = {
   'link-check': () => checkLink(),
+  'connect-access': (el) => { const wrap = $('#cn-pw-wrap'); if (wrap) wrap.hidden = el.value !== 'edit'; },
   'show-password': (el) => { const box = $(`#${el.dataset.value}`); if (box) box.type = el.checked ? 'text' : 'password'; },
   'filter-date': (el) => {
     if (el.value) { state.filters.range = 'date'; state.filters.date = el.value; } else { state.filters.range = 'upcoming'; state.filters.date = ''; }
@@ -857,8 +867,9 @@ const forms = {
     const f = fields(form);
     const link = f.link || f.pick || '';
     if (!link) return dialogError('Choose a calendar, or paste its viewing link.');
+    if (f.access === 'edit' && !f.password) return dialogError('Enter the editing password, or choose View only.');
     try {
-      const res = await api('POST', '/api/oauth/approve', { ...state.route.request, link });
+      const res = await api('POST', '/api/oauth/approve', { ...state.route.request, link, access: f.access === 'edit' ? 'edit' : 'view', password: f.access === 'edit' ? f.password : undefined });
       location.assign(res.redirect);
     } catch (err) {
       dialogError(err.message);

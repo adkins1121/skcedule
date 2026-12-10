@@ -403,6 +403,8 @@ form .btn[type="submit"] { margin-top: 10px; }
 .repeat legend { padding: 0 6px; }
 .indent { padding: 4px 0 8px 36px; display: grid; gap: 8px; }
 .code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: clamp(1.05rem, 5vw, 1.5rem); font-weight: 700; letter-spacing: .04em; text-align: center; background: var(--gold-100); border: 3px dashed var(--gold-500); border-radius: 12px; padding: 18px 8px; overflow-wrap: anywhere; user-select: all; }
+.plain-set { border: 0; padding: 0; margin: 0; min-width: 0; }
+.plain-set legend { font-weight: 700; padding: 0; margin-bottom: 4px; }
 .can-list { display: grid; gap: 10px; }
 .can-list li { display: flex; gap: 12px; align-items: flex-start; }
 .can-list li > span { flex: none; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font-weight: 800; background: var(--navy-50); color: var(--navy-900); }

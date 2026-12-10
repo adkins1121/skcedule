@@ -8,6 +8,7 @@ import {
   createSession, hasSession, endSession, revokeAllSessions, sessionCookie,
 } from './auth.js';
 import { expandRepeat } from './repeat.js';
+import { eventFields, insertEvents, updateEventRow, setEventCancelled } from './events.js';
 import {
   normalizeFeedUrl, loadFeed, saveEventsStatements, refreshSource, extractViewKey,
   MAX_SOURCES, MANUAL_RETRY_MS,
@@ -21,11 +22,13 @@ import {
   linkEmailInfo, saveLinkEmail, removeLinkEmail, confirmLinkEmail, sendCalendarLinks,
 } from './mail.js';
 
-import { mcpEnabled, isMcpPath, handleMcpRequest, describeAuthRequest, approveAuthRequest } from './mcp.js';
+import {
+  mcpEnabled, isMcpPath, handleMcpRequest, describeAuthRequest, approveAuthRequest,
+  listConnections, removeConnection, revokeEditStatements,
+} from './mcp.js';
 
 const KEY_RE = /^[A-Za-z0-9_-]{20,40}$/;
 const MAX_BODY = 64 * 1024;
-const MAX_EVENTS_PER_CALENDAR = 3000;
 
 const nowOf = (env) => (env.now ? env.now() : Date.now());
 
@@ -132,33 +135,6 @@ function calendarFields(body) {
   if (!name) throw new HttpError(400, 'Give the calendar a name, like “Miller family”.');
   if (!isValidTz(body.tz)) throw new HttpError(400, 'Choose the family’s time zone.');
   return { name, kids: parseKids(body.kids), tz: body.tz };
-}
-
-function eventFields(body) {
-  const title = cleanText(body.title, 120);
-  if (!title) throw new HttpError(400, 'Give the event a title, like “Game vs Tigers”.');
-  const d = parseDate(body.date);
-  if (!d || d.y < 2000 || d.y > 2100) throw new HttpError(400, 'Choose the event’s date.');
-  if (!parseTime(body.start)) throw new HttpError(400, 'Choose a start time.');
-  let end = null;
-  if (body.end) {
-    if (!parseTime(body.end)) throw new HttpError(400, 'The end time isn’t valid.');
-    if (body.end <= body.start) {
-      throw new HttpError(400, 'The end time must be later than the start time on the same day.');
-    }
-    end = body.end;
-  }
-  return {
-    title,
-    child: cleanText(body.child, 40),
-    type: EVENT_TYPES[body.type] ? body.type : 'other',
-    date: body.date,
-    start: body.start,
-    end,
-    venue: cleanText(body.venue, 120),
-    address: cleanText(body.address, 200),
-    notes: cleanText(body.notes, 2000),
-  };
 }
 
 function thisWeekSunday(nowMs, tz) {
@@ -320,6 +296,8 @@ async function api(request, env, url, method, ctx) {
       nextPlanSunday: nextPlanSunday(nowMs, cal.tz),
       emailEnabled: mailEnabled(env),
       maxSources: MAX_SOURCES,
+      // Claude / ChatGPT connections, for Manage. Only editors see them.
+      assistants: editing && mcpEnabled(env) ? { address: `${url.origin}/mcp`, connections: await listConnections(db, cal.id, nowMs) } : undefined,
       now: nowMs,
     });
   }
@@ -385,6 +363,7 @@ async function api(request, env, url, method, ctx) {
       db.prepare('UPDATE calendars SET pw_hash = ?, pw_salt = ?, pw_iter = ?, recovery_hash = ?, updated_at = ? WHERE id = ?')
         .bind(pw.pw_hash, pw.pw_salt, pw.pw_iter, await hashRecoveryCode(recoveryCode), nowMs, cal.id),
       db.prepare('DELETE FROM sessions WHERE cal_id = ?').bind(cal.id),
+      ...revokeEditStatements(db, cal.id),
     ]);
     await clearFailedAttempts(db, cal.id, ip);
     return json({ ok: true, recoveryCode }, 200, { 'set-cookie': await createSession(db, cal, nowMs) });
@@ -402,6 +381,7 @@ async function api(request, env, url, method, ctx) {
     await db.prepare('UPDATE calendars SET pw_hash = ?, pw_salt = ?, pw_iter = ?, updated_at = ? WHERE id = ?')
       .bind(pw.pw_hash, pw.pw_salt, pw.pw_iter, nowMs, cal.id).run();
     await revokeAllSessions(db, cal.id);
+    await db.batch(revokeEditStatements(db, cal.id));
     return json({ ok: true }, 200, { 'set-cookie': await createSession(db, cal, nowMs) });
   }
 
@@ -425,21 +405,7 @@ async function api(request, env, url, method, ctx) {
     if (!id && method === 'POST') {
       const fields = eventFields(body);
       const dates = expandRepeat(fields.date, body.repeat);
-      const count = await db.prepare('SELECT COUNT(*) AS n FROM events WHERE cal_id = ?').bind(cal.id).first();
-      if ((count?.n || 0) + dates.length > MAX_EVENTS_PER_CALENDAR) {
-        throw new HttpError(400, 'This calendar is full. Remove some past events before adding more.');
-      }
-      const ids = [];
-      const stmts = dates.map((date) => {
-        const eid = newId('e');
-        ids.push(eid);
-        return db.prepare(
-          `INSERT INTO events (id, cal_id, title, child, type, date, start, end, venue, address, notes, cancelled, seq, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?)`,
-        ).bind(eid, cal.id, fields.title, fields.child, fields.type, date, fields.start, fields.end,
-          fields.venue, fields.address, fields.notes, nowMs, nowMs);
-      });
-      await db.batch(stmts);
+      const ids = await insertEvents(db, cal.id, fields, dates, nowMs);
       return json({ ok: true, ids, created: ids.length }, 201);
     }
     if (id) {
@@ -448,16 +414,11 @@ async function api(request, env, url, method, ctx) {
       if (method === 'PUT') {
         const f = eventFields(body);
         const cancelled = body.cancelled === undefined ? row.cancelled : body.cancelled ? 1 : 0;
-        // Same row, same id: calendar apps see an update, not a new event.
-        await db.prepare(
-          `UPDATE events SET title = ?, child = ?, type = ?, date = ?, start = ?, end = ?, venue = ?, address = ?, notes = ?,
-             cancelled = ?, seq = seq + 1, updated_at = ? WHERE id = ?`,
-        ).bind(f.title, f.child, f.type, f.date, f.start, f.end, f.venue, f.address, f.notes, cancelled, nowMs, id).run();
+        await updateEventRow(db, id, f, cancelled, nowMs);
         return json({ ok: true });
       }
       if (parts[4] === 'cancel' && method === 'POST') {
-        await db.prepare('UPDATE events SET cancelled = ?, seq = seq + 1, updated_at = ? WHERE id = ?')
-          .bind(body.cancelled === false ? 0 : 1, nowMs, id).run();
+        await setEventCancelled(db, id, body.cancelled !== false, nowMs);
         return json({ ok: true });
       }
       if (method === 'DELETE') {
@@ -465,6 +426,13 @@ async function api(request, env, url, method, ctx) {
         return json({ ok: true });
       }
     }
+  }
+
+  // ---- Claude / ChatGPT connections ----
+  if (sub === 'assistants' && id && method === 'DELETE') {
+    requireEdit();
+    await removeConnection(db, cal.id, id);
+    return json({ ok: true });
   }
 
   // ---- connected calendars ----

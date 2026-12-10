@@ -32,10 +32,10 @@ const authParams = (clientId, over = {}) => ({
 });
 
 // The whole sign-in, as a browser and then Claude's servers would do it.
-async function connect(env, key) {
+async function connect(env, key, extra = {}) {
   const clientId = await register(env);
   const browser = new Client(env);
-  const ok = await browser.post('/api/oauth/approve', { ...authParams(clientId), link: `${ORIGIN}/c/${key}` });
+  const ok = await browser.post('/api/oauth/approve', { ...authParams(clientId), link: `${ORIGIN}/c/${key}`, ...extra });
   assert.equal(ok.status, 200, ok.text);
   const back = new URL(ok.json.redirect);
   assert.equal(back.origin + back.pathname, CLAUDE);
@@ -113,7 +113,7 @@ test('AI-02: the approve screen checks the request, and a refusal goes back to t
   const clientId = await register(env);
   const browser = new Client(env);
   const link = `${ORIGIN}/c/${cal.key}`;
-  assert.deepEqual((await browser.post('/api/oauth/request', authParams(clientId))).json, { app: 'Claude', access: 'view' });
+  assert.deepEqual((await browser.post('/api/oauth/request', authParams(clientId))).json, { app: 'Claude' });
   const bad = [
     { client_id: 'app_nope' },
     { redirect_uri: 'https://chatgpt.com/connector_platform_oauth_redirect' }, // allowed in general, but not this app's
@@ -225,11 +225,12 @@ test('AI-04: tools read one calendar — details, events by date and child, and 
   assert.equal(note.text, '');
 
   const tools = (await rpc(env, t.access_token, 'tools/list')).json.result.tools;
-  assert.deepEqual(tools.map((x) => x.name), ['get_calendar', 'list_events', 'get_weekly_plan']);
+  assert.deepEqual(tools.map((x) => x.name), ['get_calendar', 'list_events', 'get_weekly_plan', 'add_event', 'update_event', 'cancel_event']);
   for (const tool of tools) {
     assert.ok(tool.title && tool.description && tool.inputSchema.type === 'object', tool.name);
-    assert.equal(tool.annotations.readOnlyHint, true, tool.name);
-    assert.equal(tool.annotations.destructiveHint, false, tool.name);
+    assert.equal(tool.annotations.title, tool.title);
+    assert.equal(tool.annotations.readOnlyHint, tool.name.startsWith('get_') || tool.name.startsWith('list_'), tool.name);
+    assert.equal(tool.annotations.destructiveHint, ['update_event', 'cancel_event'].includes(tool.name), tool.name);
     assert.equal(tool.annotations.openWorldHint, false, tool.name);
   }
 
@@ -288,7 +289,7 @@ test('AI-05: handshake-free clients (2026-07-28) are served on the same address'
   assert.ok(found.supportedVersions.includes(V) && found.supportedVersions.includes('2025-11-25'));
   assert.equal(found._meta['io.modelcontextprotocol/serverInfo'].name, 'skcedule');
   const list = (await modern('tools/list')).json.result;
-  assert.equal(list.tools.length, 3);
+  assert.equal(list.tools.length, 6);
   assert.deepEqual([list.resultType, list.cacheScope, typeof list.ttlMs], ['complete', 'public', 'number']);
   const res = (await modern('tools/call', { name: 'list_events', arguments: { to: '2026-12-16' } })).json.result;
   assert.equal(res.resultType, 'complete');
@@ -329,4 +330,136 @@ test('AI-06: other websites, bad tokens and floods are turned away', async () =>
   assert.equal(last.status, 429);
   env.clock += 10 * 60 * 1000 + 1;
   assert.equal((await rpc(env, t.access_token, 'ping')).status, 200);
+});
+
+const EDIT = { access: 'edit', password: 'go-tigers-2026' };
+
+test('AI-07: a view-only connection cannot change anything', async () => {
+  const env = on();
+  const cal = await millerCalendar(env);
+  const t = await connect(env, cal.key);
+  assert.equal(t.scope, 'calendar.view');
+  assert.equal((await call(env, t.access_token, 'get_calendar')).structuredContent.can_edit, false);
+  const before = JSON.stringify((await env.DB.prepare('SELECT * FROM events ORDER BY id').all()).results);
+  const id = (await call(env, t.access_token, 'list_events')).structuredContent.events[0].id;
+  for (const [name, args] of [['add_event', { title: 'Sneaky', date: '2026-12-20', start_time: '10:00' }], ['update_event', { id, title: 'Sneaky' }], ['cancel_event', { id }]]) {
+    const res = await call(env, t.access_token, name, args);
+    assert.equal(res.isError, true, name);
+    assert.match(res.content[0].text, /view only/);
+  }
+  assert.equal(JSON.stringify((await env.DB.prepare('SELECT * FROM events ORDER BY id').all()).results), before);
+});
+
+test('AI-07: edit access needs the editing password, with the usual limit on wrong tries', async () => {
+  const env = on();
+  const cal = await millerCalendar(env);
+  const clientId = await register(env);
+  const browser = new Client(env);
+  const approve = (extra) => browser.post('/api/oauth/approve', { ...authParams(clientId), link: cal.key, ...extra });
+  for (const extra of [{ access: 'edit' }, { access: 'edit', password: 'wrong-password' }]) {
+    const res = await approve(extra);
+    assert.equal(res.status, 401);
+    assert.match(res.json.error, /didn’t match/);
+    assert.equal(res.json.redirect, undefined);
+  }
+  for (let i = 0; i < 6; i++) await approve({ access: 'edit', password: 'wrong-password' });
+  assert.equal((await approve(EDIT)).status, 429, 'locked out after repeated wrong passwords');
+  env.clock += 15 * 60 * 1000 + 1;
+  assert.equal((await approve(EDIT)).status, 200);
+  assert.equal((await approve({})).status, 200, 'view only still needs just the link');
+});
+
+test('AI-08: an edit connection adds, changes, cancels and restores the family’s own events', async () => {
+  const env = on();
+  const cal = await millerCalendar(env);
+  env.feeds.set('https://feeds.teamapp.com/u12.ics', { body: icsFeed([['UID:t1@team', 'SUMMARY:Team photo', 'DTSTART:20261216T220000Z']]) });
+  await cal.client.post(`${cal.api}/sources`, { kind: 'ical', name: 'U12 soccer', url: 'https://feeds.teamapp.com/u12.ics' });
+  const other = await createCalendar(env, { name: 'Adkins family' });
+  const theirs = (await other.client.post(`${other.api}/events`, { title: 'Recital', date: '2026-12-15', start: '19:00' })).json.ids[0];
+  const t = await connect(env, cal.key, EDIT);
+  assert.equal(t.scope, 'calendar.view calendar.edit');
+  assert.equal((await call(env, t.access_token, 'get_calendar')).structuredContent.can_edit, true);
+
+  const added = await call(env, t.access_token, 'add_event', { title: 'Team party', date: '2026-12-19', start_time: '14:00', end_time: '16:00', child: 'Ava', type: 'gathering', place: 'Pizza Palace', address: '5 Main St', notes: 'Bring a gift' });
+  assert.equal(added.isError, false, added.content[0].text);
+  const ev = added.structuredContent.event;
+  assert.deepEqual({ title: ev.title, date: ev.date, start: ev.start_time, end: ev.end_time, child: ev.child, type: ev.type, place: ev.place, address: ev.address, notes: ev.notes },
+    { title: 'Team party', date: '2026-12-19', start: '14:00', end: '16:00', child: 'Ava', type: 'gathering', place: 'Pizza Palace', address: '5 Main St', notes: 'Bring a gift' });
+  // A viewer's browser sees it at once.
+  const seen = (await new Client(env).get(cal.api)).json.events.find((e) => e.id === ev.id);
+  assert.equal(new Date(seen.start).toISOString(), '2026-12-19T19:00:00.000Z');
+
+  const changed = (await call(env, t.access_token, 'update_event', { id: ev.id, start_time: '15:00', end_time: '', notes: '' })).structuredContent.event;
+  assert.deepEqual({ title: changed.title, start: changed.start_time, end: changed.end_time, place: changed.place, notes: changed.notes },
+    { title: 'Team party', start: '15:00', end: null, place: 'Pizza Palace', notes: null }, 'unsent fields are kept; empty ones are cleared');
+  assert.equal((await call(env, t.access_token, 'cancel_event', { id: ev.id })).structuredContent.event.cancelled, true);
+  assert.equal((await call(env, t.access_token, 'update_event', { id: ev.id, title: 'Team party!' })).structuredContent.event.cancelled, true, 'a change keeps it cancelled');
+  assert.equal((await call(env, t.access_token, 'cancel_event', { id: ev.id, cancelled: false })).structuredContent.event.cancelled, false);
+  const row = await env.DB.prepare('SELECT seq FROM events WHERE id = ?').bind(ev.id).first();
+  assert.equal(row.seq, 4, 'each change counts as an update for subscribed calendar apps');
+
+  const imported = (await call(env, t.access_token, 'list_events')).structuredContent.events.find((e) => e.title === 'Team photo');
+  const bad = [
+    ['add_event', { title: '', date: '2026-12-19', start_time: '14:00' }, /title/],
+    ['add_event', { title: 'X', date: '2026-12-19' }, /start time/],
+    ['add_event', { title: 'X', date: '2026-12-19', start_time: '14:00', end_time: '13:00' }, /later than the start/],
+    ['add_event', { title: 'X', date: 'Saturday', start_time: '14:00' }, /date/],
+    ['add_event', { title: 7, date: '2026-12-19', start_time: '14:00' }, /must be text/],
+    ['update_event', { id: imported.id, title: 'Hijack' }, /team calendar/],
+    ['update_event', { id: theirs, title: 'Hijack' }, /No event/],
+    ['cancel_event', { id: theirs }, /No event/],
+    ['cancel_event', { id: ev.id, cancelled: 'yes' }, /true or false/],
+    ['update_event', {}, /No event/],
+  ];
+  for (const [name, args, pattern] of bad) {
+    const res = await call(env, t.access_token, name, args);
+    assert.equal(res.isError, true, JSON.stringify(args));
+    assert.match(res.content[0].text, pattern, JSON.stringify(args));
+  }
+  assert.equal((await env.DB.prepare('SELECT title FROM events WHERE id = ?').bind(theirs).first()).title, 'Recital');
+  assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM events WHERE cal_id = (SELECT id FROM calendars WHERE view_key = ?)').bind(cal.key).first()).n, 4);
+
+  // Changes are limited to 60 an hour per connection (11 were made above).
+  let last;
+  for (let i = 0; i < 50; i++) last = await call(env, t.access_token, 'cancel_event', { id: ev.id, cancelled: false });
+  assert.equal(last.isError, true);
+  assert.match(last.content[0].text, /Too many changes/);
+  assert.equal((await call(env, t.access_token, 'list_events')).isError, false, 'reading still works');
+});
+
+test('AI-09: Manage lists connections and removes one; a new password or recovery ends edit connections', async () => {
+  const env = on();
+  const cal = await millerCalendar(env);
+  const view = await connect(env, cal.key);
+  env.clock += 60000;
+  const edit = await connect(env, cal.key, EDIT);
+  await rpc(env, edit.access_token, 'ping');
+  const info = (await cal.client.get(cal.api)).json.assistants;
+  assert.equal(info.address, `${ORIGIN}/mcp`);
+  assert.deepEqual(info.connections.map((c) => [c.app, c.access, !!c.lastUsedAt]), [['Claude', 'view', false], ['Claude', 'edit', true]]);
+  assert.ok(!JSON.stringify(info).includes('hash'));
+  const viewer = new Client(env);
+  assert.equal((await viewer.get(cal.api)).json.assistants, undefined, 'viewers never see connections');
+  assert.equal((await viewer.del(`${cal.api}/assistants/${info.connections[0].id}`)).status, 401);
+  const other = await createCalendar(env, { name: 'Adkins family' });
+  await other.client.del(`${other.api}/assistants/${info.connections[0].id}`);
+  assert.equal((await rpc(env, view.access_token, 'ping')).status, 200, 'another calendar’s editor can’t remove it');
+
+  assert.equal((await cal.client.del(`${cal.api}/assistants/${info.connections[0].id}`)).status, 200);
+  assert.equal((await rpc(env, view.access_token, 'ping')).status, 401);
+  assert.equal((await raw(env, 'POST', '/oauth/token', { form: { grant_type: 'refresh_token', refresh_token: view.refresh_token } })).status, 400);
+  assert.equal((await rpc(env, edit.access_token, 'ping')).status, 200);
+
+  const view2 = await connect(env, cal.key);
+  assert.equal((await cal.client.post(`${cal.api}/password`, { currentPassword: 'go-tigers-2026', newPassword: 'new-password-2027' })).status, 200);
+  assert.equal((await rpc(env, edit.access_token, 'ping')).status, 401, 'a new password ends edit connections');
+  assert.equal((await rpc(env, view2.access_token, 'ping')).status, 200, 'view-only connections carry on, like the viewing link');
+  const edit2 = await connect(env, cal.key, { access: 'edit', password: 'new-password-2027' });
+  assert.equal((await new Client(env).post(`${cal.api}/recover`, { code: cal.recoveryCode, newPassword: 'after-recovery-1' })).status, 200);
+  assert.equal((await rpc(env, edit2.access_token, 'ping')).status, 401, 'using the recovery code ends edit connections');
+  assert.equal((await cal.client.get(cal.api)).json.assistants, undefined, 'and signs out the old browser');
+  // With the feature off, Manage has nothing to show.
+  const off = makeEnv();
+  const plain = await createCalendar(off);
+  assert.equal((await plain.client.get(plain.api)).json.assistants, undefined);
 });
