@@ -8,6 +8,7 @@ import {
   createSession, hasSession, endSession, revokeAllSessions, sessionCookie,
 } from './auth.js';
 import { expandRepeat } from './repeat.js';
+import { eventFields, insertEvents, updateEventRow, setEventCancelled } from './events.js';
 import {
   normalizeFeedUrl, loadFeed, saveEventsStatements, refreshSource, extractViewKey,
   MAX_SOURCES, MANUAL_RETRY_MS,
@@ -21,9 +22,13 @@ import {
   linkEmailInfo, saveLinkEmail, removeLinkEmail, confirmLinkEmail, sendCalendarLinks,
 } from './mail.js';
 
+import {
+  mcpEnabled, isMcpPath, handleMcpRequest, describeAuthRequest, approveAuthRequest,
+  listConnections, removeConnection, revokeEditStatements,
+} from './mcp.js';
+
 const KEY_RE = /^[A-Za-z0-9_-]{20,40}$/;
 const MAX_BODY = 64 * 1024;
-const MAX_EVENTS_PER_CALENDAR = 3000;
 
 const nowOf = (env) => (env.now ? env.now() : Date.now());
 
@@ -50,6 +55,29 @@ async function route(request, env, ctx) {
   }
 
   if (path.startsWith('/api/')) return api(request, env, url, method, ctx);
+
+  // Claude / ChatGPT connection (off unless MCP_ENABLED is set).
+  if (isMcpPath(path)) {
+    if (!mcpEnabled(env)) return json({ error: 'Not found.' }, 404);
+    // The approve screen is a page of the web app; it must never be shown inside another site.
+    if (path === '/oauth/authorize' && (method === 'GET' || method === 'HEAD')) {
+      const res = await env.ASSETS.fetch(new Request(new URL('/', url), { headers: { accept: 'text/html' } }));
+      return new Response(method === 'HEAD' ? null : await res.text(), {
+        status: 200,
+        headers: {
+          'content-type': 'text/html; charset=utf-8',
+          'cache-control': 'no-store',
+          'referrer-policy': 'no-referrer',
+          'x-content-type-options': 'nosniff',
+          'x-frame-options': 'DENY',
+          'content-security-policy': "frame-ancestors 'none'",
+        },
+      });
+    }
+    const res = await handleMcpRequest(request, env, url, method, nowOf(env), clientIp(request));
+    if (res) return res;
+    return json({ error: 'Not found.' }, 404);
+  }
 
   // Calendar pages get a calendar-specific install manifest (viewing key only).
   m = /^\/c\/([^/]+)\/?$/.exec(path);
@@ -109,37 +137,29 @@ function calendarFields(body) {
   return { name, kids: parseKids(body.kids), tz: body.tz };
 }
 
-function eventFields(body) {
-  const title = cleanText(body.title, 120);
-  if (!title) throw new HttpError(400, 'Give the event a title, like “Game vs Tigers”.');
-  const d = parseDate(body.date);
-  if (!d || d.y < 2000 || d.y > 2100) throw new HttpError(400, 'Choose the event’s date.');
-  if (!parseTime(body.start)) throw new HttpError(400, 'Choose a start time.');
-  let end = null;
-  if (body.end) {
-    if (!parseTime(body.end)) throw new HttpError(400, 'The end time isn’t valid.');
-    if (body.end <= body.start) {
-      throw new HttpError(400, 'The end time must be later than the start time on the same day.');
-    }
-    end = body.end;
-  }
-  return {
-    title,
-    child: cleanText(body.child, 40),
-    type: EVENT_TYPES[body.type] ? body.type : 'other',
-    date: body.date,
-    start: body.start,
-    end,
-    venue: cleanText(body.venue, 120),
-    address: cleanText(body.address, 200),
-    notes: cleanText(body.notes, 2000),
-  };
-}
-
 function thisWeekSunday(nowMs, tz) {
   const today = localDate(nowMs, tz);
   const mondayOffset = (weekdayOf(today) + 6) % 7;
   return addDays(today, -mondayOffset - 1);
+}
+
+// Works out what a pasted link points at, before anything is saved: another skcedule calendar
+// (read from the database, never fetched) or a public iCal feed (fetched and parsed).
+async function resolveLink(db, env, link, tz, nowMs) {
+  const key = extractViewKey(link);
+  if (key) {
+    const target = await db.prepare('SELECT id, name FROM calendars WHERE view_key = ?').bind(key).first();
+    if (target) {
+      const nested = await db.prepare("SELECT COUNT(*) AS n FROM sources WHERE cal_id = ? AND kind = 'family'").bind(target.id).first();
+      if (nested?.n) {
+        throw new HttpError(400, 'That link is already a combined calendar. Use each family’s own viewing link instead.');
+      }
+      return { kind: 'family', target };
+    }
+  }
+  const feedUrl = normalizeFeedUrl(link);
+  const feed = await loadFeed(feedUrl, env, tz, nowMs);
+  return { kind: 'ical', feedUrl, feed };
 }
 
 async function api(request, env, url, method, ctx) {
@@ -161,6 +181,14 @@ async function api(request, env, url, method, ctx) {
   const ip = clientIp(request);
 
   // ---- top level ----
+  // Checks a pasted link and says what it is, so "Create with Link" can show it before creating.
+  if (parts[0] === 'link-preview' && parts.length === 1 && method === 'POST') {
+    await limitAction(db, `linkpreview:${ip}`, 20, 600000, nowMs, 'Too many links were checked from this connection. Wait a few minutes.');
+    const found = await resolveLink(db, env, body.link, isValidTz(body.tz) ? body.tz : 'UTC', nowMs);
+    if (found.kind === 'family') return json({ kind: 'family', name: found.target.name });
+    return json({ kind: 'ical', name: found.feed.name || '', events: found.feed.events.length });
+  }
+
   if (parts[0] === 'calendars' && parts.length === 1 && method === 'POST') {
     const fields = calendarFields(body);
     checkPasswordRules(body.password);
@@ -168,14 +196,35 @@ async function api(request, env, url, method, ctx) {
     const wantsEmail = mailEnabled(env) && typeof body.email === 'string' && body.email.trim() !== '';
     if (wantsEmail) normalizeEmail(body.email);
     await limitAction(db, `create:${ip}`, 20, 3600000, nowMs, 'Too many calendars were created from this connection. Try again in an hour.');
+    // "Create with Link": the link is checked first, so a bad link never leaves an empty calendar behind.
+    const hasLink = typeof body.link === 'string' && body.link.trim() !== '';
+    const found = hasLink ? await resolveLink(db, env, body.link, fields.tz, nowMs) : null;
     const pw = await newPasswordRecord(body.password);
     const recoveryCode = newRecoveryCode();
     const cal = { id: newId('cal_'), view_key: randomToken(16), ...fields };
-    await db.prepare(
+    const statements = [db.prepare(
       `INSERT INTO calendars (id, view_key, name, kids, tz, pw_hash, pw_salt, pw_iter, recovery_hash, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).bind(cal.id, cal.view_key, cal.name, JSON.stringify(cal.kids), cal.tz, pw.pw_hash, pw.pw_salt, pw.pw_iter,
-      await hashRecoveryCode(recoveryCode), nowMs, nowMs).run();
+      await hashRecoveryCode(recoveryCode), nowMs, nowMs)];
+    let connected;
+    if (found?.kind === 'family') {
+      statements.push(db.prepare(
+        'INSERT INTO sources (id, cal_id, kind, name, child, family_cal_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      ).bind(newId('s'), cal.id, 'family', found.target.name, '', found.target.id, nowMs));
+      connected = { kind: 'family', name: found.target.name };
+    } else if (found) {
+      const sid = newId('s');
+      const sourceName = cleanText(body.linkName, 80) || found.feed.name || cal.name;
+      statements.push(
+        db.prepare(
+          'INSERT INTO sources (id, cal_id, kind, name, child, url, last_attempt_at, last_ok_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        ).bind(sid, cal.id, 'ical', sourceName, '', found.feedUrl.toString(), nowMs, nowMs, nowMs),
+        ...saveEventsStatements(db, sid, found.feed.events),
+      );
+      connected = { kind: 'ical', name: sourceName, imported: found.feed.events.length };
+    }
+    await db.batch(statements);
     const cookie = await createSession(db, cal, nowMs);
     // A problem sending the confirmation never undoes the calendar; the address can be saved again in Manage.
     let linkEmail;
@@ -190,7 +239,7 @@ async function api(request, env, url, method, ctx) {
       }
     }
     // The response carries the viewing key and the one-time recovery code — never a reusable editing URL.
-    return json({ key: cal.view_key, recoveryCode, linkEmail, emailError }, 201, { 'set-cookie': cookie });
+    return json({ key: cal.view_key, recoveryCode, linkEmail, emailError, ...(connected ? { connected } : {}) }, 201, { 'set-cookie': cookie });
   }
 
   if (parts[0] === 'family-preview' && method === 'GET') {
@@ -215,6 +264,12 @@ async function api(request, env, url, method, ctx) {
 
   if (parts[0] === 'config' && parts.length === 1 && method === 'GET') {
     return json({ emailEnabled: mailEnabled(env) });
+  }
+
+  // The approve screen for a Claude / ChatGPT connection.
+  if (parts[0] === 'oauth' && parts.length === 2 && method === 'POST' && mcpEnabled(env)) {
+    if (parts[1] === 'request') return json(await describeAuthRequest(db, url.origin, body));
+    if (parts[1] === 'approve') return json(await approveAuthRequest(db, url.origin, body, ip, nowMs));
   }
 
   // "Email me my calendar links": the reply never says whether the address is known.
@@ -256,6 +311,8 @@ async function api(request, env, url, method, ctx) {
       nextPlanSunday: nextPlanSunday(nowMs, cal.tz),
       emailEnabled: mailEnabled(env),
       maxSources: MAX_SOURCES,
+      // Claude / ChatGPT connections, for Manage. Only editors see them.
+      assistants: editing && mcpEnabled(env) ? { address: `${url.origin}/mcp`, connections: await listConnections(db, cal.id, nowMs) } : undefined,
       now: nowMs,
     });
   }
@@ -321,6 +378,7 @@ async function api(request, env, url, method, ctx) {
       db.prepare('UPDATE calendars SET pw_hash = ?, pw_salt = ?, pw_iter = ?, recovery_hash = ?, updated_at = ? WHERE id = ?')
         .bind(pw.pw_hash, pw.pw_salt, pw.pw_iter, await hashRecoveryCode(recoveryCode), nowMs, cal.id),
       db.prepare('DELETE FROM sessions WHERE cal_id = ?').bind(cal.id),
+      ...revokeEditStatements(db, cal.id),
     ]);
     await clearFailedAttempts(db, cal.id, ip);
     return json({ ok: true, recoveryCode }, 200, { 'set-cookie': await createSession(db, cal, nowMs) });
@@ -338,6 +396,7 @@ async function api(request, env, url, method, ctx) {
     await db.prepare('UPDATE calendars SET pw_hash = ?, pw_salt = ?, pw_iter = ?, updated_at = ? WHERE id = ?')
       .bind(pw.pw_hash, pw.pw_salt, pw.pw_iter, nowMs, cal.id).run();
     await revokeAllSessions(db, cal.id);
+    await db.batch(revokeEditStatements(db, cal.id));
     return json({ ok: true }, 200, { 'set-cookie': await createSession(db, cal, nowMs) });
   }
 
@@ -361,21 +420,7 @@ async function api(request, env, url, method, ctx) {
     if (!id && method === 'POST') {
       const fields = eventFields(body);
       const dates = expandRepeat(fields.date, body.repeat);
-      const count = await db.prepare('SELECT COUNT(*) AS n FROM events WHERE cal_id = ?').bind(cal.id).first();
-      if ((count?.n || 0) + dates.length > MAX_EVENTS_PER_CALENDAR) {
-        throw new HttpError(400, 'This calendar is full. Remove some past events before adding more.');
-      }
-      const ids = [];
-      const stmts = dates.map((date) => {
-        const eid = newId('e');
-        ids.push(eid);
-        return db.prepare(
-          `INSERT INTO events (id, cal_id, title, child, type, date, start, end, venue, address, notes, cancelled, seq, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?)`,
-        ).bind(eid, cal.id, fields.title, fields.child, fields.type, date, fields.start, fields.end,
-          fields.venue, fields.address, fields.notes, nowMs, nowMs);
-      });
-      await db.batch(stmts);
+      const ids = await insertEvents(db, cal.id, fields, dates, nowMs);
       return json({ ok: true, ids, created: ids.length }, 201);
     }
     if (id) {
@@ -384,16 +429,11 @@ async function api(request, env, url, method, ctx) {
       if (method === 'PUT') {
         const f = eventFields(body);
         const cancelled = body.cancelled === undefined ? row.cancelled : body.cancelled ? 1 : 0;
-        // Same row, same id: calendar apps see an update, not a new event.
-        await db.prepare(
-          `UPDATE events SET title = ?, child = ?, type = ?, date = ?, start = ?, end = ?, venue = ?, address = ?, notes = ?,
-             cancelled = ?, seq = seq + 1, updated_at = ? WHERE id = ?`,
-        ).bind(f.title, f.child, f.type, f.date, f.start, f.end, f.venue, f.address, f.notes, cancelled, nowMs, id).run();
+        await updateEventRow(db, id, f, cancelled, nowMs);
         return json({ ok: true });
       }
       if (parts[4] === 'cancel' && method === 'POST') {
-        await db.prepare('UPDATE events SET cancelled = ?, seq = seq + 1, updated_at = ? WHERE id = ?')
-          .bind(body.cancelled === false ? 0 : 1, nowMs, id).run();
+        await setEventCancelled(db, id, body.cancelled !== false, nowMs);
         return json({ ok: true });
       }
       if (method === 'DELETE') {
@@ -401,6 +441,13 @@ async function api(request, env, url, method, ctx) {
         return json({ ok: true });
       }
     }
+  }
+
+  // ---- Claude / ChatGPT connections ----
+  if (sub === 'assistants' && id && method === 'DELETE') {
+    requireEdit();
+    await removeConnection(db, cal.id, id);
+    return json({ ok: true });
   }
 
   // ---- connected calendars ----

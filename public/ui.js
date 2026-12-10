@@ -147,6 +147,28 @@ export async function copyText(text, done = 'Copied') {
   }
 }
 
+export const canReadClipboard = () => !!(navigator.clipboard && navigator.clipboard.readText);
+
+// Reads a link from the clipboard after a tap. Returns { link } or { reason } —
+// browsers may ask first (iPhone shows its own “Paste” bubble) or refuse.
+export async function readClipboardLink() {
+  if (!canReadClipboard()) return { reason: 'blocked' };
+  let text;
+  try { text = await navigator.clipboard.readText(); } catch { return { reason: 'blocked' }; }
+  text = String(text || '').trim();
+  if (!text) return { reason: 'empty' };
+  const m = /(?:webcals?|https?):\/\/[^\s<>"']+/i.exec(text);
+  if (m) return { link: m[0] };
+  if (text.length < 2000 && /^[^\s]+\.[^\s]+$/.test(text)) return { link: text };
+  return { reason: 'not-link' };
+}
+
+export function clipboardProblem(reason) {
+  if (reason === 'empty') return 'Nothing is copied yet. Copy the link in your team’s calendar app, then paste it here.';
+  if (reason === 'not-link') return 'What you copied isn’t a link. Copy the iCal or sharing link, then paste it here.';
+  return 'We couldn’t read the copied link on this device. Paste it into the box instead.';
+}
+
 export function downloadText(filename, text) {
   const url = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
   const a = document.createElement('a');

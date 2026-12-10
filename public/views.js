@@ -1,5 +1,5 @@
 // Page rendering. Every function returns an HTML string built from `state`.
-import { esc, typeOf, TYPES, addDays, weekdayOf, dayShort, dayLong, monthLong, ago, directionsUrl, store, isStandalone } from './ui.js';
+import { esc, typeOf, TYPES, addDays, weekdayOf, dayShort, dayLong, monthLong, ago, directionsUrl, store, isStandalone, canReadClipboard } from './ui.js';
 
 export const PAGE_SIZE = 30;
 
@@ -21,6 +21,7 @@ export const state = {
   emailSent: false,
   config: null,        // { emailEnabled } once loaded
   findSent: false,     // “Lost your link?” form was submitted
+  link: { value: '', status: null }, // “Create with Link”: pasted link and what the check found
 };
 
 export const SHIELD = `<svg class="shield" viewBox="0 0 64 72" aria-hidden="true" focusable="false">
@@ -438,6 +439,7 @@ function viewManage() {
       </div>
     </section>
     ${linkEmailPanel()}
+    ${assistantsPanel()}
     <section class="panel">
       <h2>Setup help</h2>
       <p>Step-by-step help for sharing with parents, grandparents and relatives.</p>
@@ -446,6 +448,33 @@ function viewManage() {
 }
 
 // Optional owner email, so a lost viewing link can be sent again.
+// Claude / ChatGPT connections. Shown only when the server offers them.
+function assistantsPanel() {
+  const a = state.data.assistants;
+  if (!a) return '';
+  const now = Date.now();
+  const list = a.connections.length ? `<ul class="sources">${a.connections.map((c) => `<li class="source">
+    <div class="source-head"><span class="source-icon" aria-hidden="true">🤖</span>
+      <div><p class="source-name">${esc(c.app[0].toUpperCase() + c.app.slice(1))}</p>
+      <p class="small muted">${c.access === 'edit' ? 'Can view and edit' : 'View only'} · connected ${esc(ago(c.createdAt, now))} · ${c.lastUsedAt ? `last used ${esc(ago(c.lastUsedAt, now))}` : 'not used yet'}</p></div></div>
+    <div class="row"><button class="btn small danger-outline" data-action="remove-assistant" data-value="${esc(c.id)}">Remove</button></div>
+  </li>`).join('')}</ul>` : '<p class="muted">No assistants are connected.</p>';
+  return `<section class="panel">
+      <h2>Claude and ChatGPT</h2>
+      <p>Let an AI assistant answer questions about this calendar, like “what’s on this weekend?” You choose whether it can only look, or also add and change events.</p>
+      ${list}
+      <h3>How to connect one</h3>
+      <ol class="how-list">
+        <li>In Claude or ChatGPT, open the settings and add a custom connector.</li>
+        <li><label for="mcp-address">Paste this address</label>
+          <input id="mcp-address" type="text" readonly value="${esc(a.address)}" data-select>
+          <button class="btn small outline" data-action="copy-assistant-address">Copy address</button></li>
+        <li>When skcedule opens, choose this calendar and tap Allow.</li>
+      </ol>
+      <p class="small muted">Changing the editing password disconnects assistants that can edit. Removing one here stops it straight away.</p>
+    </section>`;
+}
+
 function linkEmailPanel() {
   const d = state.data;
   const saved = d.linkEmail;
@@ -594,11 +623,24 @@ export function viewHome() {
       <p class="hero-sub">Put the kids’ games, practices and events in one place. Relatives open a link to see when and where to show up — no account, no app store.</p>
       <div class="stack">
         <a class="btn gold" href="/new" data-link>Create your family calendar</a>
+        <button class="btn outline-light" type="button" data-action="create-with-link" aria-describedby="link-how">Create with Link</button>
         <a class="btn outline-light" href="/new?for=grandparents" data-link>Set up for grandparents</a>
       </div>
+      <p class="hero-how" id="link-how"><strong>Already have a team calendar?</strong> Go to your team’s calendar app, copy its iCal or sharing link, then come back and tap Create with Link.</p>
     </header>
     <main id="main" tabindex="-1">
       ${recent.length ? `<section class="panel"><h2>On this device</h2><ul class="recent">${recent.map((r) => `<li><a href="/c/${esc(r.key)}" data-link><span aria-hidden="true">🗓️</span> ${esc(r.name)}</a></li>`).join('')}</ul></section>` : ''}
+      <section class="panel explainer" aria-labelledby="explainer-h">
+        <h2 id="explainer-h">New here? Watch the <span class="nowrap">1-minute</span> tour</h2>
+        <div class="video-frame">
+          <video controls playsinline preload="metadata" poster="/media/skcedule-explainer-poster.jpg" aria-labelledby="explainer-h" aria-describedby="explainer-d">
+            <source src="/media/skcedule-explainer.mp4" type="video/mp4">
+            <track kind="captions" src="/media/skcedule-explainer.vtt" srclang="en" label="English">
+            <p>Your browser can’t play this video. <a href="/media/skcedule-explainer.mp4">Download the 1-minute tour (MP4)</a>.</p>
+          </video>
+        </div>
+        <p class="hint" id="explainer-d">See how to make a calendar, add games and share one link with family. Captions are available from the player’s CC button.</p>
+      </section>
       <section class="panel">
         <h2>Have a calendar link?</h2>
         <form data-form="open-link" novalidate>
@@ -641,10 +683,47 @@ export function timeZoneOptions(selected) {
     <optgroup label="All time zones">${zones.filter((z) => !common.includes(z)).map((z) => opt(z, z.replace(/_/g, ' '))).join('')}</optgroup>`;
 }
 
+export function linkStatus() {
+  const s = state.link.status;
+  return s ? `<p class="notice ${s.kind}">${esc(s.text)}</p>` : '';
+}
+
+function viewNewWithLink(guess) {
+  return `
+    <header class="top slim">
+      <div class="top-row"><a class="brand" href="/" data-link aria-label="skcedule home">${SHIELD}${WORDMARK}</a></div>
+      <h1>Create with a link</h1>
+      <p class="top-sub">Copy the iCal or sharing link in your team’s calendar app, then paste it here. Its events will be on your new calendar and stay up to date.</p>
+    </header>
+    <main id="main" tabindex="-1">
+      <form class="panel" data-form="create-link" novalidate>
+        <label for="cl-link">Calendar link</label>
+        <input id="cl-link" name="link" type="text" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false" required value="${esc(state.link.value)}" placeholder="webcal:// or https://…" aria-describedby="cl-link-h" data-change="link-check">
+        <p class="hint" id="cl-link-h">Look for “Subscribe”, “Export” or “iCal link” in the team’s app (TeamSnap, GameChanger, a school calendar…).</p>
+        ${canReadClipboard() ? '<button class="btn outline" type="button" data-action="paste-link">Paste copied link</button>' : ''}
+        <div id="cl-status" role="status">${linkStatus()}</div>
+        <label for="cl-name">Calendar name</label>
+        <input id="cl-name" name="name" type="text" maxlength="80" required autocomplete="off" placeholder="Miller family">
+        <label for="cl-tz">Family time zone</label>
+        <select id="cl-tz" name="tz" required>${timeZoneOptions(guess)}</select>
+        <label for="cl-pw">Editing password</label>
+        <input id="cl-pw" name="password" type="password" minlength="8" required autocomplete="new-password" aria-describedby="cl-pw-h">
+        <p class="hint" id="cl-pw-h">At least 8 characters. Only people who edit need it.</p>
+        <label class="check"><input type="checkbox" data-change="show-password" data-value="cl-pw"> <span>Show password</span></label>
+        ${state.config && state.config.emailEnabled ? `<label for="cl-email">Your email <span class="opt">optional</span></label>
+        <input id="cl-email" name="email" type="email" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck="false" placeholder="you@example.com" aria-describedby="cl-email-h">
+        <p class="hint" id="cl-email-h">If you ever lose this calendar’s link, we can email it to you. Viewers never see your address.</p>` : ''}
+        <p class="form-error" role="alert" hidden></p>
+        <button class="btn navy wide" type="submit">Create calendar</button>
+      </form>
+    </main>`;
+}
+
 export function viewNew() {
   const gp = state.route.grandparents;
   let guess = 'America/New_York';
   try { guess = Intl.DateTimeFormat().resolvedOptions().timeZone || guess; } catch { /* default */ }
+  if (state.route.withLink) return viewNewWithLink(guess);
   return `
     <header class="top slim">
       <div class="top-row"><a class="brand" href="/" data-link aria-label="skcedule home">${SHIELD}${WORDMARK}</a></div>
@@ -740,6 +819,55 @@ export function viewProblem(title, message, retry) {
       <div class="stack">${retry ? '<button class="btn navy" data-action="reload">Try again</button>' : ''}
       <a class="btn outline" href="/" data-link>Go to skcedule home</a></div>
     </section></main>`;
+}
+
+// The approve screen for a Claude / ChatGPT connection. `info` is null while the request is
+// being checked, { error } when it isn't valid, or { app } once it is.
+export function viewConnect(info) {
+  if (!info) return `<main id="main" class="boot" tabindex="-1"><p class="boot-mark">${MARK}</p><p>Checking the request…</p></main>`;
+  if (info.error) return viewProblem('Can’t connect', info.error, false);
+  const app = esc(info.app);
+  const recent = store.get('recent', []);
+  return `
+    <header class="top slim">
+      <div class="top-row"><span class="brand">${SHIELD}${WORDMARK}</span></div>
+      <h1>Connect ${app} to a calendar</h1>
+      <p class="top-sub">${app[0].toUpperCase()}${app.slice(1)} is asking to read one skcedule calendar, so it can answer questions like “what’s on this weekend?”</p>
+    </header>
+    <main id="main" tabindex="-1">
+      <section class="panel">
+        <h2>What ${app} will be able to do</h2>
+        <ul class="can-list">
+          <li><span aria-hidden="true">✓</span><div><strong>See</strong> the events, times, places, notes and children’s names on the calendar you choose.</div></li>
+          <li><span aria-hidden="true">✓</span><div><strong>Add, change and cancel events</strong>, but only if you choose “View and edit” below and enter the editing password.</div></li>
+          <li><span aria-hidden="true">✕</span><div><strong>Not see</strong> your editing password, your email address or any other calendar.</div></li>
+        </ul>
+      </section>
+      <form class="panel" data-form="connect-allow" novalidate>
+        <h2>Which calendar?</h2>
+        ${recent.length ? `<label for="cn-pick">Calendars opened on this device</label>
+        <select id="cn-pick" name="pick">${recent.map((r) => `<option value="${esc(r.key)}">${esc(r.name)}</option>`).join('')}</select>` : ''}
+        <label for="cn-link">${recent.length ? 'Or paste a different calendar’s link' : 'Calendar link'} ${recent.length ? '<span class="opt">optional</span>' : ''}</label>
+        <input id="cn-link" name="link" type="text" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false" ${recent.length ? '' : 'required'} placeholder="https://…/c/…" aria-describedby="cn-link-h">
+        <p class="hint" id="cn-link-h">Open your calendar, tap Share calendar, and copy the viewing link.</p>
+        <fieldset class="plain-set">
+          <legend>What may ${app} do?</legend>
+          <label class="check"><input type="radio" name="access" value="view" checked data-change="connect-access"> <span><strong>View only</strong> — answer questions about the schedule.</span></label>
+          <label class="check"><input type="radio" name="access" value="edit" data-change="connect-access"> <span><strong>View and edit</strong> — also add, change and cancel events. Needs the editing password.</span></label>
+        </fieldset>
+        <div id="cn-pw-wrap" hidden>
+          <label for="cn-pw">Editing password</label>
+          <input id="cn-pw" name="password" type="password" autocomplete="current-password" aria-describedby="cn-pw-h">
+          <p class="hint" id="cn-pw-h">${app} never sees this password.</p>
+        </div>
+        <p class="form-error" role="alert" hidden></p>
+        <div class="stack">
+          <button class="btn navy" type="submit">Allow</button>
+          <button class="btn outline" type="button" data-action="connect-deny">Don’t allow</button>
+        </div>
+        <p class="small muted">You can stop it any time: open the calendar’s Manage tab and remove it under “Claude and ChatGPT”.</p>
+      </form>
+    </main>`;
 }
 
 export function viewLoading() {

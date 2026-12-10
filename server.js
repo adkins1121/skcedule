@@ -9,10 +9,12 @@
 import { createServer } from 'node:http';
 import { mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { handleRequest } from './src/app.js';
 import { embeddedAssets } from './src/static.js';
 import { SqliteD1 } from './src/sqlite-d1.js';
 import { mailEnabled, runWeeklyEmail } from './src/mail.js';
+import { isMediaPath, serveMedia } from './src/media.js';
 
 const port = Number(process.env.PORT) || 8080;
 const dataDir = process.env.DATA_DIR || process.env.RAILWAY_VOLUME_MOUNT_PATH || join(process.cwd(), 'data');
@@ -30,10 +32,14 @@ const env = {
   ASSETS: embeddedAssets,
   RESEND_API_KEY: process.env.RESEND_API_KEY,
   MAIL_FROM: process.env.MAIL_FROM,
+  MCP_ENABLED: process.env.MCP_ENABLED,
 };
 const ctx = { waitUntil: (p) => Promise.resolve(p).catch((err) => console.error('background task failed', err)) };
 
 const MAX_BODY = 256 * 1024;
+
+// Large media (the explainer video) is streamed from disk, not packed into the app bundle.
+const mediaDir = fileURLToPath(new URL('./media/', import.meta.url));
 
 // When PUBLIC_ORIGIN is set (the branded address), visits to any other host this service
 // answers on — such as its *.up.railway.app address — are sent there, so shared links,
@@ -99,6 +105,10 @@ const server = createServer(async (req, res) => {
       const safe = req.method === 'GET' || req.method === 'HEAD';
       res.writeHead(safe ? 302 : 307, { location: canonical.origin + req.url, 'cache-control': 'no-store' });
       res.end();
+      return;
+    }
+    if (isMediaPath(req.url)) {
+      await serveMedia(req, res, mediaDir);
       return;
     }
     await send(res, await handleRequest(await toRequest(req), env, ctx));

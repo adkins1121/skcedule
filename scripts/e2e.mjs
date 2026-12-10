@@ -289,6 +289,129 @@ try {
   await shot(stray.page, '20-not-found');
   step('invalid link shows a clear page');
 
+  // ---- Create with Link: one tap reads the copied link ----
+  const tap = await browser.newContext({ ...devices['iPhone 13'], defaultBrowserType: undefined, permissions: ['clipboard-read', 'clipboard-write'] });
+  const tp = await tap.newPage();
+  tp.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
+  await tp.goto(BASE + '/');
+  await tp.evaluate((link) => navigator.clipboard.writeText(`Our schedule: ${link}`), `${BASE}/c/${adkins.key}`);
+  await tp.getByRole('button', { name: 'Create with Link' }).click();
+  await tp.getByRole('heading', { name: 'Create with a link' }).waitFor();
+  assert.equal(await tp.getByLabel('Calendar link').inputValue(), `${BASE}/c/${adkins.key}`);
+  await tp.locator('#cl-status .notice.ok', { hasText: 'Adkins family' }).waitFor();
+  await shot(tp, '22-create-with-link');
+  await tp.getByLabel('Calendar name').fill('Cousins');
+  await tp.getByLabel('Editing password').fill('go-tigers-2026');
+  await tp.getByLabel('Show password').check();
+  assert.equal(await tp.locator('#cl-pw').getAttribute('type'), 'text');
+  await tp.getByRole('button', { name: 'Create calendar' }).click();
+  await tp.getByRole('heading', { name: 'Your recovery code', exact: true }).waitFor();
+  await tp.getByLabel(/I saved my recovery code/).check();
+  await tp.getByRole('button', { name: 'Continue' }).click();
+  await tp.getByRole('heading', { name: 'Cousins', level: 1 }).waitFor();
+  await tp.getByText('Lacrosse game').first().waitFor();
+  step('Create with Link: one tap reads the copied link and creates a connected calendar');
+
+  // The same paste button fills the link inside “Connect a team calendar”.
+  await tp.getByRole('tab', { name: 'Manage' }).click();
+  await tp.getByRole('button', { name: 'Connect a team calendar' }).first().click();
+  await tp.evaluate(() => navigator.clipboard.writeText('webcal://example.com/team.ics'));
+  await tp.locator('#dialog').getByRole('button', { name: 'Paste copied link' }).click();
+  await tp.waitForFunction(() => document.querySelector('#fd-url').value === 'webcal://example.com/team.ics');
+  await tp.evaluate(() => navigator.clipboard.writeText('see you at the game'));
+  await tp.locator('#dialog').getByRole('button', { name: 'Paste copied link' }).click();
+  await tp.locator('#dialog .form-error', { hasText: 'isn’t a link' }).waitFor();
+  step('Connect a team calendar: paste button fills the link and explains a non-link');
+
+  // ---- Create with Link when the clipboard can’t be read: paste box and clear messages ----
+  const noclip = await newPhone();
+  await noclip.page.goto(BASE + '/');
+  await noclip.page.getByRole('button', { name: 'Create with Link' }).click();
+  await noclip.page.getByRole('heading', { name: 'Create with a link' }).waitFor();
+  await noclip.page.locator('#cl-status', { hasText: 'Paste it into the box' }).waitFor();
+  await shot(noclip.page, '23-create-with-link-blocked');
+  await noclip.page.getByLabel('Calendar link').fill('http://example.com/team.ics');
+  await noclip.page.getByLabel('Calendar name').click();
+  await noclip.page.locator('#cl-status .notice.warn', { hasText: 'https:// or webcal://' }).waitFor();
+  await noclip.page.getByLabel('Calendar name').fill('Nope');
+  await noclip.page.getByLabel('Editing password').fill('go-tigers-2026');
+  await noclip.page.getByRole('button', { name: 'Create calendar' }).click();
+  await noclip.page.locator('.form-error', { hasText: 'https:// or webcal://' }).waitFor();
+  assert.match(noclip.page.url(), /\/new\?with=link$/, 'a bad link creates nothing');
+  step('Create with Link: blocked clipboard falls back to a paste box; a bad link creates nothing');
+
+  // ---- Claude / ChatGPT connection: the approve screen (only when the server has MCP_ENABLED) ----
+  if (process.env.MCP) {
+    const reg = await (await fetch(`${BASE}/oauth/register`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_name: 'Claude', redirect_uris: ['http://localhost:6274/oauth/callback'] }) })).json();
+    const { createHash } = await import('node:crypto');
+    const verifier = 'v'.repeat(50);
+    const q = new URLSearchParams({ response_type: 'code', client_id: reg.client_id, redirect_uri: 'http://localhost:6274/oauth/callback', code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256', state: 's1', resource: `${BASE}/mcp` });
+    // The organizer's phone has opened the Miller calendar, so it is offered by name.
+    await org.page.route('http://localhost:6274/**', (r) => r.fulfill({ status: 200, contentType: 'text/html', body: '<h1>Back in the app</h1>' }));
+    await org.page.goto(`${BASE}/oauth/authorize?${q}`);
+    await org.page.getByRole('heading', { name: 'Connect a desktop app to a calendar' }).waitFor();
+    assert.ok((await org.page.getByLabel('Calendars opened on this device').locator('option').count()) >= 1);
+    await shot(org.page, '24-connect-approve');
+    await org.page.getByLabel(/Or paste a different calendar/).fill('https://example.com/not-a-calendar');
+    await org.page.getByRole('button', { name: 'Allow', exact: true }).click();
+    await org.page.locator('.form-error', { hasText: 'isn’t a skcedule calendar link' }).waitFor();
+    await org.page.getByLabel(/Or paste a different calendar/).fill('');
+    await org.page.getByLabel('Calendars opened on this device').selectOption(miller.key);
+    // View and edit asks for the editing password; a wrong one is refused on the page.
+    assert.equal(await org.page.locator('#cn-pw').isVisible(), false);
+    await org.page.getByLabel(/View and edit/).check();
+    await org.page.getByRole('button', { name: 'Allow', exact: true }).click();
+    await org.page.locator('.form-error', { hasText: 'Enter the editing password' }).waitFor();
+    await org.page.locator('#cn-pw').fill('not-the-password');
+    await org.page.getByRole('button', { name: 'Allow', exact: true }).click();
+    await org.page.locator('.form-error', { hasText: 'didn’t match' }).waitFor();
+    await org.page.locator('#cn-pw').fill('brand-new-pass');
+    await shot(org.page, '24b-connect-edit');
+    await org.page.getByRole('button', { name: 'Allow', exact: true }).click();
+    await org.page.getByRole('heading', { name: 'Back in the app' }).waitFor();
+    const back = new URL(org.page.url());
+    assert.equal(back.searchParams.get('state'), 's1');
+    const tok = await (await fetch(`${BASE}/oauth/token`, { method: 'POST', body: new URLSearchParams({ grant_type: 'authorization_code', code: back.searchParams.get('code'), code_verifier: verifier, client_id: reg.client_id, redirect_uri: 'http://localhost:6274/oauth/callback' }) })).json();
+    const res = await (await fetch(`${BASE}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${tok.access_token}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'get_calendar', arguments: {} } }) })).json();
+    assert.ok(res.result.structuredContent.name, 'the connected assistant can read the calendar');
+    assert.equal(res.result.structuredContent.can_edit, true);
+    const tool = async (name, args) => (await (await fetch(`${BASE}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${tok.access_token}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name, arguments: args } }) })).json()).result;
+    const made = await tool('add_event', { title: 'Added by the assistant', date: ymd(5), start_time: '11:00', place: 'Town pool' });
+    assert.equal(made.isError, false);
+    step('assistant connection: approve screen, password for edit, Allow returns to the app, tools read and add');
+
+    // The organizer sees the new event and the connection in Manage, and removes it.
+    await org.page.goto(`${BASE}/c/${miller.key}`);
+    await org.page.getByText('Added by the assistant').first().waitFor();
+    const unlock = org.page.getByRole('button', { name: /View only/ });
+    if (await unlock.count()) { await unlock.first().click(); await org.page.getByLabel('Editing password').fill('brand-new-pass'); await org.page.getByRole('button', { name: 'Unlock', exact: true }).click(); }
+    await org.page.getByRole('tab', { name: 'Manage' }).click();
+    const panel = org.page.locator('section.panel', { hasText: 'Claude and ChatGPT' });
+    await panel.getByText('Can view and edit').waitFor();
+    assert.equal(await panel.locator('#mcp-address').inputValue(), `${BASE}/mcp`);
+    await panel.scrollIntoViewIfNeeded();
+    await shot(org.page, '26-manage-assistants');
+    await panel.getByRole('button', { name: 'Remove' }).click();
+    await org.page.locator('#dialog').getByRole('button', { name: 'Remove' }).click();
+    await panel.getByText('No assistants are connected.').waitFor();
+    const gone = await fetch(`${BASE}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${tok.access_token}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'ping' }) });
+    assert.equal(gone.status, 401);
+    step('Manage lists the connected assistant; Remove cuts it off at once');
+
+    // A request that isn't valid is explained and goes nowhere; Don't allow returns a refusal.
+    const fresh = await newPhone();
+    await fresh.page.goto(`${BASE}/oauth/authorize?${new URLSearchParams({ ...Object.fromEntries(q), redirect_uri: 'https://evil.example/cb' })}`);
+    await fresh.page.getByRole('heading', { name: 'Can’t connect' }).waitFor();
+    await fresh.page.route('http://localhost:6274/**', (r) => r.fulfill({ status: 200, contentType: 'text/html', body: '<h1>Back in the app</h1>' }));
+    await fresh.page.goto(`${BASE}/oauth/authorize?${q}`);
+    await fresh.page.getByLabel('Calendar link').waitFor();
+    await shot(fresh.page, '25-connect-no-recent');
+    await fresh.page.getByRole('button', { name: 'Don’t allow' }).click();
+    await fresh.page.getByRole('heading', { name: 'Back in the app' }).waitFor();
+    assert.equal(new URL(fresh.page.url()).searchParams.get('error'), 'access_denied');
+    step('assistant connection: invalid request is explained; Don’t allow sends a refusal back');
+  }
+
   // ---- desktop layout sanity ----
   const desk = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   const dp = await desk.newPage();
