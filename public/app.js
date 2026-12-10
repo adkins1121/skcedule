@@ -5,7 +5,7 @@ import {
   canReadClipboard, readClipboardLink, clipboardProblem,
 } from './ui.js';
 import {
-  state, PAGE_SIZE, viewHome, viewNew, viewCode, viewCalendar, viewEmailPage, viewProblem, viewLoading,
+  state, PAGE_SIZE, viewHome, viewNew, viewCode, viewCalendar, viewEmailPage, viewProblem, viewLoading, viewConnect,
   eventWhen, childList, timeZoneOptions, checklist, linkStatus,
 } from './views.js';
 
@@ -14,6 +14,7 @@ let subExtras = true;
 let emailInfo = null;
 let emailDone = null;
 let loadedAt = 0;
+let connectInfo = null;
 
 // ---------- routing ----------
 
@@ -24,6 +25,13 @@ function parseRoute() {
   if ((m = /^\/c\/([A-Za-z0-9_-]{20,40})$/.exec(path))) return { name: 'cal', key: m[1] };
   if (path === '/new') return { name: 'new', grandparents: params.get('for') === 'grandparents', withLink: params.get('with') === 'link' };
   if ((m = /^\/email\/(confirm|unsubscribe|links)$/.exec(path))) return { name: 'email', kind: m[1], token: params.get('t') || '' };
+  if (path === '/oauth/authorize') {
+    const request = {};
+    for (const k of ['response_type', 'client_id', 'redirect_uri', 'code_challenge', 'code_challenge_method', 'state', 'resource', 'scope']) {
+      if (params.has(k)) request[k] = params.get(k);
+    }
+    return { name: 'connect', request };
+  }
   if (path === '/') return { name: 'home' };
   return { name: 'missing' };
 }
@@ -58,6 +66,15 @@ async function onRoute() {
       emailInfo = await api('GET', `/api/email/${state.route.kind}?t=${encodeURIComponent(state.route.token)}`);
     } catch (err) {
       emailInfo = { error: err.message };
+    }
+    render();
+  } else if (state.route.name === 'connect') {
+    connectInfo = null;
+    render();
+    try {
+      connectInfo = await api('POST', '/api/oauth/request', state.route.request);
+    } catch (err) {
+      connectInfo = { error: err.status === 404 ? 'Connecting assistants isn’t available on skcedule yet.' : err.message };
     }
     render();
   } else {
@@ -153,6 +170,9 @@ function render() {
   } else if (r.name === 'email') {
     html = viewEmailPage(emailInfo, emailDone);
     title = `${r.kind === 'links' ? 'Calendar link' : 'Weekly email'} · skcedule`;
+  } else if (r.name === 'connect') {
+    html = viewConnect(connectInfo);
+    title = 'Connect an assistant · skcedule';
   } else if (r.name === 'cal') {
     if (state.data) {
       html = viewCalendar();
@@ -653,6 +673,14 @@ const actions = {
     render();
   },
 
+  'connect-deny': async () => {
+    try {
+      const res = await api('POST', '/api/oauth/approve', { ...state.route.request, decision: 'deny' });
+      location.assign(res.redirect);
+    } catch (err) {
+      dialogError(err.message);
+    }
+  },
   'create-with-link': async () => {
     const clip = await readClipboardLink();
     state.link = { value: clip.link || '', status: clip.link ? null : { kind: 'info', text: clipboardProblem(clip.reason) } };
@@ -819,6 +847,19 @@ const forms = {
       state.data = null;
       await loadCalendar();
       showCode(res.recoveryCode, 'Calendar created — save your recovery code', grandparents ? 'guide' : '');
+    } catch (err) {
+      dialogError(err.message);
+    }
+    return null;
+  },
+
+  'connect-allow': async (form) => {
+    const f = fields(form);
+    const link = f.link || f.pick || '';
+    if (!link) return dialogError('Choose a calendar, or paste its viewing link.');
+    try {
+      const res = await api('POST', '/api/oauth/approve', { ...state.route.request, link });
+      location.assign(res.redirect);
     } catch (err) {
       dialogError(err.message);
     }

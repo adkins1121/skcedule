@@ -786,6 +786,45 @@ export function viewProblem(title, message, retry) {
     </section></main>`;
 }
 
+// The approve screen for a Claude / ChatGPT connection. `info` is null while the request is
+// being checked, { error } when it isn't valid, or { app } once it is.
+export function viewConnect(info) {
+  if (!info) return `<main id="main" class="boot" tabindex="-1"><p class="boot-mark">${MARK}</p><p>Checking the request…</p></main>`;
+  if (info.error) return viewProblem('Can’t connect', info.error, false);
+  const app = esc(info.app);
+  const recent = store.get('recent', []);
+  return `
+    <header class="top slim">
+      <div class="top-row"><span class="brand">${SHIELD}${WORDMARK}</span></div>
+      <h1>Connect ${app} to a calendar</h1>
+      <p class="top-sub">${app[0].toUpperCase()}${app.slice(1)} is asking to read one skcedule calendar, so it can answer questions like “what’s on this weekend?”</p>
+    </header>
+    <main id="main" tabindex="-1">
+      <section class="panel">
+        <h2>What ${app} will be able to do</h2>
+        <ul class="can-list">
+          <li><span aria-hidden="true">✓</span><div><strong>See</strong> the events, times, places, notes and children’s names on the calendar you choose.</div></li>
+          <li><span aria-hidden="true">✕</span><div><strong>Not change anything.</strong> It can’t add, edit or cancel events.</div></li>
+          <li><span aria-hidden="true">✕</span><div><strong>Not see</strong> your editing password, your email address or any other calendar.</div></li>
+        </ul>
+      </section>
+      <form class="panel" data-form="connect-allow" novalidate>
+        <h2>Which calendar?</h2>
+        ${recent.length ? `<label for="cn-pick">Calendars opened on this device</label>
+        <select id="cn-pick" name="pick">${recent.map((r) => `<option value="${esc(r.key)}">${esc(r.name)}</option>`).join('')}</select>` : ''}
+        <label for="cn-link">${recent.length ? 'Or paste a different calendar’s link' : 'Calendar link'} ${recent.length ? '<span class="opt">optional</span>' : ''}</label>
+        <input id="cn-link" name="link" type="text" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false" ${recent.length ? '' : 'required'} placeholder="https://…/c/…" aria-describedby="cn-link-h">
+        <p class="hint" id="cn-link-h">Open your calendar, tap Share calendar, and copy the viewing link.</p>
+        <p class="form-error" role="alert" hidden></p>
+        <div class="stack">
+          <button class="btn navy" type="submit">Allow</button>
+          <button class="btn outline" type="button" data-action="connect-deny">Don’t allow</button>
+        </div>
+        <p class="small muted">To stop it later, remove skcedule from ${app}’s connectors.</p>
+      </form>
+    </main>`;
+}
+
 export function viewLoading() {
   return `<main id="main" class="boot" tabindex="-1"><p class="boot-mark">${MARK}</p><p>Loading the schedule…</p></main>`;
 }

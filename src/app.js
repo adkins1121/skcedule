@@ -21,6 +21,8 @@ import {
   linkEmailInfo, saveLinkEmail, removeLinkEmail, confirmLinkEmail, sendCalendarLinks,
 } from './mail.js';
 
+import { mcpEnabled, isMcpPath, handleMcpRequest, describeAuthRequest, approveAuthRequest } from './mcp.js';
+
 const KEY_RE = /^[A-Za-z0-9_-]{20,40}$/;
 const MAX_BODY = 64 * 1024;
 const MAX_EVENTS_PER_CALENDAR = 3000;
@@ -50,6 +52,29 @@ async function route(request, env, ctx) {
   }
 
   if (path.startsWith('/api/')) return api(request, env, url, method, ctx);
+
+  // Claude / ChatGPT connection (off unless MCP_ENABLED is set).
+  if (isMcpPath(path)) {
+    if (!mcpEnabled(env)) return json({ error: 'Not found.' }, 404);
+    // The approve screen is a page of the web app; it must never be shown inside another site.
+    if (path === '/oauth/authorize' && (method === 'GET' || method === 'HEAD')) {
+      const res = await env.ASSETS.fetch(new Request(new URL('/', url), { headers: { accept: 'text/html' } }));
+      return new Response(method === 'HEAD' ? null : await res.text(), {
+        status: 200,
+        headers: {
+          'content-type': 'text/html; charset=utf-8',
+          'cache-control': 'no-store',
+          'referrer-policy': 'no-referrer',
+          'x-content-type-options': 'nosniff',
+          'x-frame-options': 'DENY',
+          'content-security-policy': "frame-ancestors 'none'",
+        },
+      });
+    }
+    const res = await handleMcpRequest(request, env, url, method, nowOf(env), clientIp(request));
+    if (res) return res;
+    return json({ error: 'Not found.' }, 404);
+  }
 
   // Calendar pages get a calendar-specific install manifest (viewing key only).
   m = /^\/c\/([^/]+)\/?$/.exec(path);
@@ -248,6 +273,12 @@ async function api(request, env, url, method, ctx) {
 
   if (parts[0] === 'config' && parts.length === 1 && method === 'GET') {
     return json({ emailEnabled: mailEnabled(env) });
+  }
+
+  // The approve screen for a Claude / ChatGPT connection.
+  if (parts[0] === 'oauth' && parts.length === 2 && method === 'POST' && mcpEnabled(env)) {
+    if (parts[1] === 'request') return json(await describeAuthRequest(db, url.origin, body));
+    if (parts[1] === 'approve') return json(await approveAuthRequest(db, url.origin, body, ip, nowMs));
   }
 
   // "Email me my calendar links": the reply never says whether the address is known.

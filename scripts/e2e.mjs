@@ -340,6 +340,45 @@ try {
   assert.match(noclip.page.url(), /\/new\?with=link$/, 'a bad link creates nothing');
   step('Create with Link: blocked clipboard falls back to a paste box; a bad link creates nothing');
 
+  // ---- Claude / ChatGPT connection: the approve screen (only when the server has MCP_ENABLED) ----
+  if (process.env.MCP) {
+    const reg = await (await fetch(`${BASE}/oauth/register`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_name: 'Claude', redirect_uris: ['http://localhost:6274/oauth/callback'] }) })).json();
+    const { createHash } = await import('node:crypto');
+    const verifier = 'v'.repeat(50);
+    const q = new URLSearchParams({ response_type: 'code', client_id: reg.client_id, redirect_uri: 'http://localhost:6274/oauth/callback', code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256', state: 's1', resource: `${BASE}/mcp` });
+    // The organizer's phone has opened the Miller calendar, so it is offered by name.
+    await org.page.route('http://localhost:6274/**', (r) => r.fulfill({ status: 200, contentType: 'text/html', body: '<h1>Back in the app</h1>' }));
+    await org.page.goto(`${BASE}/oauth/authorize?${q}`);
+    await org.page.getByRole('heading', { name: 'Connect a desktop app to a calendar' }).waitFor();
+    assert.ok((await org.page.getByLabel('Calendars opened on this device').locator('option').count()) >= 1);
+    await shot(org.page, '24-connect-approve');
+    await org.page.getByLabel(/Or paste a different calendar/).fill('https://example.com/not-a-calendar');
+    await org.page.getByRole('button', { name: 'Allow', exact: true }).click();
+    await org.page.locator('.form-error', { hasText: 'isn’t a skcedule calendar link' }).waitFor();
+    await org.page.getByLabel(/Or paste a different calendar/).fill('');
+    await org.page.getByRole('button', { name: 'Allow', exact: true }).click();
+    await org.page.getByRole('heading', { name: 'Back in the app' }).waitFor();
+    const back = new URL(org.page.url());
+    assert.equal(back.searchParams.get('state'), 's1');
+    const tok = await (await fetch(`${BASE}/oauth/token`, { method: 'POST', body: new URLSearchParams({ grant_type: 'authorization_code', code: back.searchParams.get('code'), code_verifier: verifier, client_id: reg.client_id, redirect_uri: 'http://localhost:6274/oauth/callback' }) })).json();
+    const res = await (await fetch(`${BASE}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${tok.access_token}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'get_calendar', arguments: {} } }) })).json();
+    assert.ok(res.result.structuredContent.name, 'the connected assistant can read the calendar');
+    step('assistant connection: approve screen, bad link message, Allow returns to the app, tools answer');
+
+    // A request that isn't valid is explained and goes nowhere; Don't allow returns a refusal.
+    const fresh = await newPhone();
+    await fresh.page.goto(`${BASE}/oauth/authorize?${new URLSearchParams({ ...Object.fromEntries(q), redirect_uri: 'https://evil.example/cb' })}`);
+    await fresh.page.getByRole('heading', { name: 'Can’t connect' }).waitFor();
+    await fresh.page.route('http://localhost:6274/**', (r) => r.fulfill({ status: 200, contentType: 'text/html', body: '<h1>Back in the app</h1>' }));
+    await fresh.page.goto(`${BASE}/oauth/authorize?${q}`);
+    await fresh.page.getByLabel('Calendar link').waitFor();
+    await shot(fresh.page, '25-connect-no-recent');
+    await fresh.page.getByRole('button', { name: 'Don’t allow' }).click();
+    await fresh.page.getByRole('heading', { name: 'Back in the app' }).waitFor();
+    assert.equal(new URL(fresh.page.url()).searchParams.get('error'), 'access_denied');
+    step('assistant connection: invalid request is explained; Don’t allow sends a refusal back');
+  }
+
   // ---- desktop layout sanity ----
   const desk = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   const dp = await desk.newPage();

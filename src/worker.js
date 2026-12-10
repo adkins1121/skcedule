@@ -3,6 +3,7 @@ import { handleRequest } from './app.js';
 import { runWeeklyEmail } from './mail.js';
 import schema1 from '../migrations/0001_init.sql';
 import schema2 from '../migrations/0002_link_emails.sql';
+import schema3 from '../migrations/0003_ai_connections.sql';
 import { embeddedAssets } from './static.js';
 
 // The schema is idempotent (CREATE … IF NOT EXISTS), so a fresh database sets itself up
@@ -11,9 +12,9 @@ let schemaReady = null;
 function ensureSchema(env) {
   if (!schemaReady) {
     schemaReady = (async () => {
-      const probe = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'link_emails'").first();
+      const probe = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'ai_connections'").first();
       if (probe) return;
-      const statements = `${schema1}\n${schema2}`
+      const statements = `${schema1}\n${schema2}\n${schema3}`
         .replace(/--[^\n]*/g, '')
         .split(';')
         .map((s) => s.trim())
@@ -30,7 +31,7 @@ function ensureSchema(env) {
 export default {
   async fetch(request, env, ctx) {
     const path = new URL(request.url).pathname;
-    if (path.startsWith('/api/') || path.startsWith('/feed/')) {
+    if (path.startsWith('/api/') || path.startsWith('/feed/') || path === '/mcp' || path.startsWith('/oauth/')) {
       try {
         await ensureSchema(env);
       } catch (err) {
