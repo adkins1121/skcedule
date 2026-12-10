@@ -289,6 +289,57 @@ try {
   await shot(stray.page, '20-not-found');
   step('invalid link shows a clear page');
 
+  // ---- Create with Link: one tap reads the copied link ----
+  const tap = await browser.newContext({ ...devices['iPhone 13'], defaultBrowserType: undefined, permissions: ['clipboard-read', 'clipboard-write'] });
+  const tp = await tap.newPage();
+  tp.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
+  await tp.goto(BASE + '/');
+  await tp.evaluate((link) => navigator.clipboard.writeText(`Our schedule: ${link}`), `${BASE}/c/${adkins.key}`);
+  await tp.getByRole('button', { name: 'Create with Link' }).click();
+  await tp.getByRole('heading', { name: 'Create with a link' }).waitFor();
+  assert.equal(await tp.getByLabel('Calendar link').inputValue(), `${BASE}/c/${adkins.key}`);
+  await tp.locator('#cl-status .notice.ok', { hasText: 'Adkins family' }).waitFor();
+  await shot(tp, '22-create-with-link');
+  await tp.getByLabel('Calendar name').fill('Cousins');
+  await tp.getByLabel('Editing password').fill('go-tigers-2026');
+  await tp.getByLabel('Show password').check();
+  assert.equal(await tp.locator('#cl-pw').getAttribute('type'), 'text');
+  await tp.getByRole('button', { name: 'Create calendar' }).click();
+  await tp.getByRole('heading', { name: 'Your recovery code', exact: true }).waitFor();
+  await tp.getByLabel(/I saved my recovery code/).check();
+  await tp.getByRole('button', { name: 'Continue' }).click();
+  await tp.getByRole('heading', { name: 'Cousins', level: 1 }).waitFor();
+  await tp.getByText('Lacrosse game').first().waitFor();
+  step('Create with Link: one tap reads the copied link and creates a connected calendar');
+
+  // The same paste button fills the link inside “Connect a team calendar”.
+  await tp.getByRole('tab', { name: 'Manage' }).click();
+  await tp.getByRole('button', { name: 'Connect a team calendar' }).first().click();
+  await tp.evaluate(() => navigator.clipboard.writeText('webcal://example.com/team.ics'));
+  await tp.locator('#dialog').getByRole('button', { name: 'Paste copied link' }).click();
+  await tp.waitForFunction(() => document.querySelector('#fd-url').value === 'webcal://example.com/team.ics');
+  await tp.evaluate(() => navigator.clipboard.writeText('see you at the game'));
+  await tp.locator('#dialog').getByRole('button', { name: 'Paste copied link' }).click();
+  await tp.locator('#dialog .form-error', { hasText: 'isn’t a link' }).waitFor();
+  step('Connect a team calendar: paste button fills the link and explains a non-link');
+
+  // ---- Create with Link when the clipboard can’t be read: paste box and clear messages ----
+  const noclip = await newPhone();
+  await noclip.page.goto(BASE + '/');
+  await noclip.page.getByRole('button', { name: 'Create with Link' }).click();
+  await noclip.page.getByRole('heading', { name: 'Create with a link' }).waitFor();
+  await noclip.page.locator('#cl-status', { hasText: 'Paste it into the box' }).waitFor();
+  await shot(noclip.page, '23-create-with-link-blocked');
+  await noclip.page.getByLabel('Calendar link').fill('http://example.com/team.ics');
+  await noclip.page.getByLabel('Calendar name').click();
+  await noclip.page.locator('#cl-status .notice.warn', { hasText: 'https:// or webcal://' }).waitFor();
+  await noclip.page.getByLabel('Calendar name').fill('Nope');
+  await noclip.page.getByLabel('Editing password').fill('go-tigers-2026');
+  await noclip.page.getByRole('button', { name: 'Create calendar' }).click();
+  await noclip.page.locator('.form-error', { hasText: 'https:// or webcal://' }).waitFor();
+  assert.match(noclip.page.url(), /\/new\?with=link$/, 'a bad link creates nothing');
+  step('Create with Link: blocked clipboard falls back to a paste box; a bad link creates nothing');
+
   // ---- desktop layout sanity ----
   const desk = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   const dp = await desk.newPage();

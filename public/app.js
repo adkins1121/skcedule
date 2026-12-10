@@ -2,10 +2,11 @@
 import {
   $, $$, esc, api, store, toast, copyText, downloadText, openDialog, closeDialog, initDialog, dialogError, setErrorScope,
   zoneTools, typeOf, TYPES, dayShort, isIos, isIosSafari, isStandalone, addDays,
+  canReadClipboard, readClipboardLink, clipboardProblem,
 } from './ui.js';
 import {
   state, PAGE_SIZE, viewHome, viewNew, viewCode, viewCalendar, viewEmailPage, viewProblem, viewLoading,
-  eventWhen, childList, timeZoneOptions, checklist,
+  eventWhen, childList, timeZoneOptions, checklist, linkStatus,
 } from './views.js';
 
 let installPrompt = null;
@@ -21,7 +22,7 @@ function parseRoute() {
   const params = new URLSearchParams(location.search);
   let m;
   if ((m = /^\/c\/([A-Za-z0-9_-]{20,40})$/.exec(path))) return { name: 'cal', key: m[1] };
-  if (path === '/new') return { name: 'new', grandparents: params.get('for') === 'grandparents' };
+  if (path === '/new') return { name: 'new', grandparents: params.get('for') === 'grandparents', withLink: params.get('with') === 'link' };
   if ((m = /^\/email\/(confirm|unsubscribe|links)$/.exec(path))) return { name: 'email', kind: m[1], token: params.get('t') || '' };
   if (path === '/') return { name: 'home' };
   return { name: 'missing' };
@@ -62,8 +63,10 @@ async function onRoute() {
   } else {
     state.data = null;
     state.findSent = false;
+    if (!state.route.withLink) state.link = { value: '', status: null };
     render();
     if (state.route.name === 'home') loadConfig();
+    if (state.route.withLink && state.link.value) checkLink();
   }
   window.scrollTo(0, 0);
   $('#main')?.focus({ preventScroll: true });
@@ -146,7 +149,7 @@ function render() {
     html = viewHome();
   } else if (r.name === 'new') {
     html = viewNew();
-    title = 'Create a calendar · skcedule';
+    title = `${r.withLink ? 'Create with a link' : 'Create a calendar'} · skcedule`;
   } else if (r.name === 'email') {
     html = viewEmailPage(emailInfo, emailDone);
     title = `${r.kind === 'links' ? 'Calendar link' : 'Weekly email'} · skcedule`;
@@ -425,6 +428,7 @@ function showFeedForm(source) {
       <datalist id="kid-list2">${kids.map((k) => `<option value="${esc(k)}">`).join('')}</datalist>
       <label for="fd-url">${source ? 'Replacement link' : 'Calendar link'} ${source ? '<span class="opt">leave empty to keep the current one</span>' : ''}</label>
       <input id="fd-url" name="url" type="text" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false" ${source ? '' : 'required'} placeholder="webcal:// or https://…" aria-describedby="fd-url-h">
+      ${canReadClipboard() ? '<button class="btn outline small" type="button" data-action="paste-feed-link">Paste copied link</button>' : ''}
       <p class="hint" id="fd-url-h">${source ? `Currently reading from ${esc(source.host || 'the saved link')}. A new link is checked first; if it doesn’t work, the current one stays.` : 'Must be a public https:// or webcal:// link.'}</p>
       <p class="form-error" role="alert" hidden></p>
       <button class="btn navy wide" type="submit">${source ? 'Save' : 'Connect calendar'}</button>
@@ -546,6 +550,42 @@ function showCode(code, title, next) {
   $('#main')?.focus({ preventScroll: true });
 }
 
+// ---------- create with link ----------
+
+let linkCheck = 0;
+
+function setLinkStatus(kind, text) {
+  state.link.status = text ? { kind, text } : null;
+  const box = $('#cl-status');
+  if (box) box.innerHTML = linkStatus();
+}
+
+// Asks the server what the pasted link is, and fills in the calendar name when the feed has one.
+async function checkLink() {
+  const input = $('#cl-link');
+  if (!input) return;
+  const link = input.value.trim();
+  state.link.value = link;
+  const mine = ++linkCheck;
+  if (!link) return setLinkStatus();
+  setLinkStatus('info', 'Checking the link…');
+  try {
+    const found = await api('POST', '/api/link-preview', { link, tz: $('#cl-tz')?.value });
+    if (mine !== linkCheck) return null;
+    if (found.kind === 'family') {
+      setLinkStatus('ok', `Found the skcedule calendar “${found.name}”. Your new calendar will include its events.`);
+    } else {
+      const n = found.events;
+      setLinkStatus('ok', `Found ${found.name ? `“${found.name}”` : 'the calendar'} — ${n} event${n === 1 ? '' : 's'}. ${n ? 'They’ll be on your new calendar.' : 'New events will appear as the team adds them.'}`);
+      const name = $('#cl-name');
+      if (name && !name.value.trim() && found.name) name.value = found.name;
+    }
+  } catch (err) {
+    if (mine === linkCheck) setLinkStatus('warn', err.message);
+  }
+  return null;
+}
+
 // ---------- actions ----------
 
 const actions = {
@@ -611,6 +651,34 @@ const actions = {
     if (choice && choice.outcome === 'accepted') { markCheck('installed'); toast('skcedule was installed'); }
     closeDialog();
     render();
+  },
+
+  'create-with-link': async () => {
+    const clip = await readClipboardLink();
+    state.link = { value: clip.link || '', status: clip.link ? null : { kind: 'info', text: clipboardProblem(clip.reason) } };
+    go('/new?with=link');
+    if (!clip.link) $('#cl-link')?.focus();
+  },
+  'paste-link': async () => {
+    const clip = await readClipboardLink();
+    if (!clip.link) return setLinkStatus('warn', clipboardProblem(clip.reason));
+    $('#cl-link').value = clip.link;
+    return checkLink();
+  },
+  'paste-feed-link': async () => {
+    const clip = await readClipboardLink();
+    if (!clip.link) return dialogError(clipboardProblem(clip.reason));
+    const err = $('#dialog .form-error');
+    if (err) err.hidden = true;
+    $('#fd-url').value = clip.link;
+    const name = $('#fd-name');
+    if (name.value.trim()) return null;
+    // Offer the feed's own name; the link is checked again when it is connected.
+    try {
+      const found = await api('POST', '/api/link-preview', { link: clip.link });
+      if (found.name && document.contains(name) && !name.value.trim()) name.value = found.name;
+    } catch { /* the connect step explains any problem with the link */ }
+    return null;
   },
 
   'add-feed': () => (state.data.editing ? showFeedForm() : showUnlock()),
@@ -682,6 +750,8 @@ const actions = {
 };
 
 const changes = {
+  'link-check': () => checkLink(),
+  'show-password': (el) => { const box = $(`#${el.dataset.value}`); if (box) box.type = el.checked ? 'text' : 'password'; },
   'filter-date': (el) => {
     if (el.value) { state.filters.range = 'date'; state.filters.date = el.value; } else { state.filters.range = 'upcoming'; state.filters.date = ''; }
     state.visible = PAGE_SIZE;
@@ -750,6 +820,30 @@ const forms = {
       await loadCalendar();
       showCode(res.recoveryCode, 'Calendar created — save your recovery code', grandparents ? 'guide' : '');
     } catch (err) {
+      dialogError(err.message);
+    }
+    return null;
+  },
+
+  'create-link': async (form) => {
+    const f = fields(form);
+    if ((f.password || '').length < 8) return dialogError('Choose a password with at least 8 characters.');
+    const btn = $('button[type="submit"]', form);
+    btn.textContent = 'Checking the link…';
+    try {
+      const res = await api('POST', '/api/calendars', { name: f.name, kids: '', tz: f.tz, password: f.password, link: f.link });
+      history.replaceState({}, '', `/c/${res.key}`);
+      state.route = { name: 'cal', key: res.key };
+      state.link = { value: '', status: null };
+      resetFilters();
+      state.tab = 'upcoming';
+      state.data = null;
+      await loadCalendar();
+      showCode(res.recoveryCode, 'Calendar created — save your recovery code', '');
+      const c = res.connected;
+      if (c) toast(c.kind === 'family' ? `Connected to ${c.name}` : `Connected — ${c.imported} event${c.imported === 1 ? '' : 's'} found`);
+    } catch (err) {
+      if (document.contains(btn)) btn.textContent = 'Create calendar';
       dialogError(err.message);
     }
     return null;

@@ -142,6 +142,25 @@ function thisWeekSunday(nowMs, tz) {
   return addDays(today, -mondayOffset - 1);
 }
 
+// Works out what a pasted link points at, before anything is saved: another skcedule calendar
+// (read from the database, never fetched) or a public iCal feed (fetched and parsed).
+async function resolveLink(db, env, link, tz, nowMs) {
+  const key = extractViewKey(link);
+  if (key) {
+    const target = await db.prepare('SELECT id, name FROM calendars WHERE view_key = ?').bind(key).first();
+    if (target) {
+      const nested = await db.prepare("SELECT COUNT(*) AS n FROM sources WHERE cal_id = ? AND kind = 'family'").bind(target.id).first();
+      if (nested?.n) {
+        throw new HttpError(400, 'That link is already a combined calendar. Use each family’s own viewing link instead.');
+      }
+      return { kind: 'family', target };
+    }
+  }
+  const feedUrl = normalizeFeedUrl(link);
+  const feed = await loadFeed(feedUrl, env, tz, nowMs);
+  return { kind: 'ical', feedUrl, feed };
+}
+
 async function api(request, env, url, method, ctx) {
   const db = env.DB;
   const nowMs = nowOf(env);
@@ -161,21 +180,50 @@ async function api(request, env, url, method, ctx) {
   const ip = clientIp(request);
 
   // ---- top level ----
+  // Checks a pasted link and says what it is, so "Create with Link" can show it before creating.
+  if (parts[0] === 'link-preview' && parts.length === 1 && method === 'POST') {
+    await limitAction(db, `linkpreview:${ip}`, 20, 600000, nowMs, 'Too many links were checked from this connection. Wait a few minutes.');
+    const found = await resolveLink(db, env, body.link, isValidTz(body.tz) ? body.tz : 'UTC', nowMs);
+    if (found.kind === 'family') return json({ kind: 'family', name: found.target.name });
+    return json({ kind: 'ical', name: found.feed.name || '', events: found.feed.events.length });
+  }
+
   if (parts[0] === 'calendars' && parts.length === 1 && method === 'POST') {
     const fields = calendarFields(body);
     checkPasswordRules(body.password);
     await limitAction(db, `create:${ip}`, 20, 3600000, nowMs, 'Too many calendars were created from this connection. Try again in an hour.');
+    // "Create with Link": the link is checked first, so a bad link never leaves an empty calendar behind.
+    const hasLink = typeof body.link === 'string' && body.link.trim() !== '';
+    const found = hasLink ? await resolveLink(db, env, body.link, fields.tz, nowMs) : null;
     const pw = await newPasswordRecord(body.password);
     const recoveryCode = newRecoveryCode();
     const cal = { id: newId('cal_'), view_key: randomToken(16), ...fields };
-    await db.prepare(
+    const statements = [db.prepare(
       `INSERT INTO calendars (id, view_key, name, kids, tz, pw_hash, pw_salt, pw_iter, recovery_hash, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).bind(cal.id, cal.view_key, cal.name, JSON.stringify(cal.kids), cal.tz, pw.pw_hash, pw.pw_salt, pw.pw_iter,
-      await hashRecoveryCode(recoveryCode), nowMs, nowMs).run();
+      await hashRecoveryCode(recoveryCode), nowMs, nowMs)];
+    let connected;
+    if (found?.kind === 'family') {
+      statements.push(db.prepare(
+        'INSERT INTO sources (id, cal_id, kind, name, child, family_cal_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      ).bind(newId('s'), cal.id, 'family', found.target.name, '', found.target.id, nowMs));
+      connected = { kind: 'family', name: found.target.name };
+    } else if (found) {
+      const sid = newId('s');
+      const sourceName = cleanText(body.linkName, 80) || found.feed.name || cal.name;
+      statements.push(
+        db.prepare(
+          'INSERT INTO sources (id, cal_id, kind, name, child, url, last_attempt_at, last_ok_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        ).bind(sid, cal.id, 'ical', sourceName, '', found.feedUrl.toString(), nowMs, nowMs, nowMs),
+        ...saveEventsStatements(db, sid, found.feed.events),
+      );
+      connected = { kind: 'ical', name: sourceName, imported: found.feed.events.length };
+    }
+    await db.batch(statements);
     const cookie = await createSession(db, cal, nowMs);
     // The response carries the viewing key and the one-time recovery code — never a reusable editing URL.
-    return json({ key: cal.view_key, recoveryCode }, 201, { 'set-cookie': cookie });
+    return json({ key: cal.view_key, recoveryCode, ...(connected ? { connected } : {}) }, 201, { 'set-cookie': cookie });
   }
 
   if (parts[0] === 'family-preview' && method === 'GET') {
