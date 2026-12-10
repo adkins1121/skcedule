@@ -192,6 +192,9 @@ async function api(request, env, url, method, ctx) {
   if (parts[0] === 'calendars' && parts.length === 1 && method === 'POST') {
     const fields = calendarFields(body);
     checkPasswordRules(body.password);
+    // Optional: an address to send the link to if it is ever lost. Checked before anything is created.
+    const wantsEmail = mailEnabled(env) && typeof body.email === 'string' && body.email.trim() !== '';
+    if (wantsEmail) normalizeEmail(body.email);
     await limitAction(db, `create:${ip}`, 20, 3600000, nowMs, 'Too many calendars were created from this connection. Try again in an hour.');
     // "Create with Link": the link is checked first, so a bad link never leaves an empty calendar behind.
     const hasLink = typeof body.link === 'string' && body.link.trim() !== '';
@@ -223,8 +226,20 @@ async function api(request, env, url, method, ctx) {
     }
     await db.batch(statements);
     const cookie = await createSession(db, cal, nowMs);
+    // A problem sending the confirmation never undoes the calendar; the address can be saved again in Manage.
+    let linkEmail;
+    let emailError;
+    if (wantsEmail) {
+      try {
+        linkEmail = await saveLinkEmail(db, env, cal, body, url.origin, nowMs);
+      } catch (err) {
+        if (!(err instanceof HttpError)) throw err;
+        await removeLinkEmail(db, cal);
+        emailError = err.message;
+      }
+    }
     // The response carries the viewing key and the one-time recovery code — never a reusable editing URL.
-    return json({ key: cal.view_key, recoveryCode, ...(connected ? { connected } : {}) }, 201, { 'set-cookie': cookie });
+    return json({ key: cal.view_key, recoveryCode, linkEmail, emailError, ...(connected ? { connected } : {}) }, 201, { 'set-cookie': cookie });
   }
 
   if (parts[0] === 'family-preview' && method === 'GET') {

@@ -176,3 +176,48 @@ test('LINKS-10: a failed send is reported and leaves nothing confirmed', async (
   await new Client(env).post('/api/find-calendars', { email: 'mom@example.org' });
   assert.equal(env.mail.length, 0);
 });
+
+test('LINKS-11: an email given while creating a calendar is saved, pending confirmation', async () => {
+  const env = withSender(makeEnv());
+  const res = await new Client(env).post('/api/calendars', {
+    name: 'Miller family', tz: 'America/New_York', password: 'go-tigers-2026', email: 'Mom@example.org',
+  });
+  assert.equal(res.status, 201, res.text);
+  assert.deepEqual(res.json.linkEmail, { email: 'mo•@example.org', confirmed: false });
+  assert.equal(env.mail.length, 1);
+  assert.ok(env.mail[0].text.includes(`${ORIGIN}/c/${res.json.key}`));
+  assert.equal((await new Client(env).post('/api/email/links', { token: tokenFrom(env.mail[0]) })).status, 200);
+  env.mail.length = 0;
+  await new Client(env).post('/api/find-calendars', { email: 'mom@example.org' });
+  assert.equal(env.mail.length, 1);
+});
+
+test('LINKS-12: a bad address stops creation; a failed send or a server without email does not', async () => {
+  const count = async (env) => (await env.DB.prepare('SELECT COUNT(*) AS n FROM calendars').first()).n;
+  const fields = { name: 'Miller family', tz: 'America/New_York', password: 'go-tigers-2026' };
+
+  const env = withSender(makeEnv());
+  const bad = await new Client(env).post('/api/calendars', { ...fields, email: 'not-an-email' });
+  assert.equal(bad.status, 400);
+  assert.equal(await count(env), 0, 'nothing is created when the address is mistyped');
+
+  env.mailStatus = 500;
+  const failed = await new Client(env).post('/api/calendars', { ...fields, email: 'mom@example.org' });
+  assert.equal(failed.status, 201);
+  assert.ok(failed.json.recoveryCode && failed.json.emailError);
+  assert.equal(failed.json.linkEmail, undefined);
+  const owner = new Client(env);
+  await owner.post(`/api/c/${failed.json.key}/unlock`, { password: 'go-tigers-2026' });
+  assert.equal((await owner.get(`/api/c/${failed.json.key}`)).json.linkEmail, null, 'no half-saved address is left behind');
+  env.mailStatus = 200;
+
+  const blank = await new Client(env).post('/api/calendars', { ...fields, email: '  ' });
+  assert.equal(blank.status, 201, 'the field is optional');
+  assert.equal(env.mail.length, 0);
+
+  const off = makeEnv();
+  const ignored = await new Client(off).post('/api/calendars', { ...fields, email: 'mom@example.org' });
+  assert.equal(ignored.status, 201);
+  assert.equal(ignored.json.linkEmail, undefined);
+  assert.equal(off.mail.length, 0);
+});

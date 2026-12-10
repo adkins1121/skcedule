@@ -710,6 +710,9 @@ function viewNewWithLink(guess) {
         <input id="cl-pw" name="password" type="password" minlength="8" required autocomplete="new-password" aria-describedby="cl-pw-h">
         <p class="hint" id="cl-pw-h">At least 8 characters. Only people who edit need it.</p>
         <label class="check"><input type="checkbox" data-change="show-password" data-value="cl-pw"> <span>Show password</span></label>
+        ${state.config && state.config.emailEnabled ? `<label for="cl-email">Your email <span class="opt">optional</span></label>
+        <input id="cl-email" name="email" type="email" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck="false" placeholder="you@example.com" aria-describedby="cl-email-h">
+        <p class="hint" id="cl-email-h">If you ever lose this calendar’s link, we can email it to you. Viewers never see your address.</p>` : ''}
         <p class="form-error" role="alert" hidden></p>
         <button class="btn navy wide" type="submit">Create calendar</button>
       </form>
@@ -741,6 +744,9 @@ export function viewNew() {
         <p class="hint" id="c-pw-h">At least 8 characters. Only people who edit need it.</p>
         <label for="c-pw2">Type the password again</label>
         <input id="c-pw2" name="password2" type="password" minlength="8" required autocomplete="new-password">
+        ${state.config && state.config.emailEnabled ? `<label for="c-email">Your email <span class="opt">optional</span></label>
+        <input id="c-email" name="email" type="email" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck="false" placeholder="you@example.com" aria-describedby="c-email-h">
+        <p class="hint" id="c-email-h">If you ever lose this calendar’s link, we can email it to you. Viewers never see your address.</p>` : ''}
         <p class="form-error" role="alert" hidden></p>
         <button class="btn navy wide" type="submit">Create calendar</button>
       </form>
@@ -756,6 +762,7 @@ export function viewCode() {
       <p class="top-sub">This code is the only way to reset a forgotten editing password. It is shown once.</p>
     </header>
     <main id="main" tabindex="-1">
+      ${c.note ? `<p class="notice ${c.note.kind}" role="status">${esc(c.note.text)}</p>` : ''}
       <section class="panel">
         <h2>Your recovery code</h2>
         <p class="code" id="recovery-code">${esc(c.code)}</p>
