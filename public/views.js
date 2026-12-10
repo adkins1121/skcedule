@@ -439,6 +439,7 @@ function viewManage() {
       </div>
     </section>
     ${linkEmailPanel()}
+    ${assistantsPanel()}
     <section class="panel">
       <h2>Setup help</h2>
       <p>Step-by-step help for sharing with parents, grandparents and relatives.</p>
@@ -447,6 +448,33 @@ function viewManage() {
 }
 
 // Optional owner email, so a lost viewing link can be sent again.
+// Claude / ChatGPT connections. Shown only when the server offers them.
+function assistantsPanel() {
+  const a = state.data.assistants;
+  if (!a) return '';
+  const now = Date.now();
+  const list = a.connections.length ? `<ul class="sources">${a.connections.map((c) => `<li class="source">
+    <div class="source-head"><span class="source-icon" aria-hidden="true">🤖</span>
+      <div><p class="source-name">${esc(c.app[0].toUpperCase() + c.app.slice(1))}</p>
+      <p class="small muted">${c.access === 'edit' ? 'Can view and edit' : 'View only'} · connected ${esc(ago(c.createdAt, now))} · ${c.lastUsedAt ? `last used ${esc(ago(c.lastUsedAt, now))}` : 'not used yet'}</p></div></div>
+    <div class="row"><button class="btn small danger-outline" data-action="remove-assistant" data-value="${esc(c.id)}">Remove</button></div>
+  </li>`).join('')}</ul>` : '<p class="muted">No assistants are connected.</p>';
+  return `<section class="panel">
+      <h2>Claude and ChatGPT</h2>
+      <p>Let an AI assistant answer questions about this calendar, like “what’s on this weekend?” You choose whether it can only look, or also add and change events.</p>
+      ${list}
+      <h3>How to connect one</h3>
+      <ol class="how-list">
+        <li>In Claude or ChatGPT, open the settings and add a custom connector.</li>
+        <li><label for="mcp-address">Paste this address</label>
+          <input id="mcp-address" type="text" readonly value="${esc(a.address)}" data-select>
+          <button class="btn small outline" data-action="copy-assistant-address">Copy address</button></li>
+        <li>When skcedule opens, choose this calendar and tap Allow.</li>
+      </ol>
+      <p class="small muted">Changing the editing password disconnects assistants that can edit. Removing one here stops it straight away.</p>
+    </section>`;
+}
+
 function linkEmailPanel() {
   const d = state.data;
   const saved = d.linkEmail;
@@ -804,7 +832,7 @@ export function viewConnect(info) {
         <h2>What ${app} will be able to do</h2>
         <ul class="can-list">
           <li><span aria-hidden="true">✓</span><div><strong>See</strong> the events, times, places, notes and children’s names on the calendar you choose.</div></li>
-          <li><span aria-hidden="true">✕</span><div><strong>Not change anything.</strong> It can’t add, edit or cancel events.</div></li>
+          <li><span aria-hidden="true">✓</span><div><strong>Add, change and cancel events</strong>, but only if you choose “View and edit” below and enter the editing password.</div></li>
           <li><span aria-hidden="true">✕</span><div><strong>Not see</strong> your editing password, your email address or any other calendar.</div></li>
         </ul>
       </section>
@@ -815,12 +843,22 @@ export function viewConnect(info) {
         <label for="cn-link">${recent.length ? 'Or paste a different calendar’s link' : 'Calendar link'} ${recent.length ? '<span class="opt">optional</span>' : ''}</label>
         <input id="cn-link" name="link" type="text" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false" ${recent.length ? '' : 'required'} placeholder="https://…/c/…" aria-describedby="cn-link-h">
         <p class="hint" id="cn-link-h">Open your calendar, tap Share calendar, and copy the viewing link.</p>
+        <fieldset class="plain-set">
+          <legend>What may ${app} do?</legend>
+          <label class="check"><input type="radio" name="access" value="view" checked data-change="connect-access"> <span><strong>View only</strong> — answer questions about the schedule.</span></label>
+          <label class="check"><input type="radio" name="access" value="edit" data-change="connect-access"> <span><strong>View and edit</strong> — also add, change and cancel events. Needs the editing password.</span></label>
+        </fieldset>
+        <div id="cn-pw-wrap" hidden>
+          <label for="cn-pw">Editing password</label>
+          <input id="cn-pw" name="password" type="password" autocomplete="current-password" aria-describedby="cn-pw-h">
+          <p class="hint" id="cn-pw-h">${app} never sees this password.</p>
+        </div>
         <p class="form-error" role="alert" hidden></p>
         <div class="stack">
           <button class="btn navy" type="submit">Allow</button>
           <button class="btn outline" type="button" data-action="connect-deny">Don’t allow</button>
         </div>
-        <p class="small muted">To stop it later, remove skcedule from ${app}’s connectors.</p>
+        <p class="small muted">You can stop it any time: open the calendar’s Manage tab and remove it under “Claude and ChatGPT”.</p>
       </form>
     </main>`;
 }

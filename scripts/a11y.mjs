@@ -28,7 +28,7 @@ if (process.env.MCP) {
   const cb = 'http://localhost:6274/oauth/callback';
   const reg = await (await fetch(`${BASE}/oauth/register`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ redirect_uris: [cb] }) })).json();
   const q = new URLSearchParams({ response_type: 'code', client_id: reg.client_id, redirect_uri: cb, code_challenge: 'c'.repeat(43), code_challenge_method: 'S256' });
-  await page.goto(`${BASE}/oauth/authorize?${q}`); await page.getByLabel('Calendar link').waitFor(); await scan('connect an assistant');
+  await page.goto(`${BASE}/oauth/authorize?${q}`); await page.getByLabel('Calendar link').waitFor(); await scan('connect an assistant'); await page.getByLabel(/View and edit/).check(); await scan('connect an assistant (edit)');
   await page.goto(`${BASE}/oauth/authorize?client_id=nope`); await page.getByRole('heading', { name: 'Can’t connect' }).waitFor(); await scan('connect an assistant (invalid)');
 }
 await page.goto(BASE + '/new?for=grandparents'); await page.getByLabel('Calendar name').waitFor(); await scan('create (grandparents)');
