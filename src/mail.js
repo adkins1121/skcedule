@@ -72,9 +72,9 @@ export async function requestSubscription(db, env, cal, body, ip, origin, nowMs)
     to: email,
     subject: `Confirm your weekly plan for ${cal.name}`,
     idempotencyKey: `confirm-${id}-${confirmHash.slice(0, 16)}`,
-    text: `Someone asked to send the weekly plan for "${cal.name}" to this address.\n\nConfirm here (link works for 24 hours):\n${link}\n\nIf this wasn't you, ignore this email and nothing will be sent.`,
-    html: `<p>Someone asked to send the weekly plan for <strong>${esc(cal.name)}</strong> to this address.</p>`
-      + `<p><a href="${esc(link)}">Confirm the weekly email</a> (link works for 24 hours)</p>`
+    text: `You, or someone using this address, asked for the weekly plan for "${cal.name}".\n\nConfirm here (link works for 24 hours):\n${link}\n\nIf this wasn't you, ignore this email and nothing will be sent.`,
+    html: `<p>You, or someone using this address, asked for the weekly plan for <strong>${esc(cal.name)}</strong>.</p>`
+      + `<p><a href="${esc(link)}">Yes, send me the weekly plan</a> (link works for 24 hours)</p>`
       + `<p>If this wasn’t you, ignore this email and nothing will be sent.</p>`,
   });
   if (!ok) throw new HttpError(502, 'The confirmation email couldn’t be sent. Try again in a few minutes.');
