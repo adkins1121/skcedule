@@ -138,7 +138,7 @@ test('SRC-03: feeds refresh at most every 15 minutes; an outage keeps saved even
   assert.equal(fetches(), 2);
   assert.equal(view.events.length, 4, 'cached events are still shown');
   assert.equal(view.sources[0].status, 'error');
-  assert.match(view.sources[0].error, /didn’t respond/);
+  assert.match(view.sources[0].error, /didn’t answer/);
   assert.equal(view.sources[0].savedEvents, 4);
   assert.ok(view.sources[0].lastOkAt < view.sources[0].lastAttemptAt);
 

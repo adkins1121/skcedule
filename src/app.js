@@ -390,7 +390,7 @@ async function api(request, env, url, method, ctx) {
     checkPasswordRules(body.newPassword);
     if (!(await verifyPassword(cal, body.currentPassword))) {
       await recordFailedAttempt(db, cal.id, ip, nowMs);
-      throw new HttpError(401, 'The current password didn’t match.');
+      throw new HttpError(401, 'The current password didn’t match. Check it and try again, or use Forgot password.');
     }
     const pw = await newPasswordRecord(body.newPassword);
     await db.prepare('UPDATE calendars SET pw_hash = ?, pw_salt = ?, pw_iter = ?, updated_at = ? WHERE id = ?')

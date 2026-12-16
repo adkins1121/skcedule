@@ -254,11 +254,11 @@ function viewUpcoming() {
   if (none) {
     body = d.editing
       ? `<div class="empty"><p class="empty-emoji" aria-hidden="true">🏟️</p><h3>No events yet</h3>
-          <p>Add the first game, or connect a team calendar so its schedule appears here automatically.</p>
-          <div class="stack"><button class="btn navy" data-action="add-event">Add a game</button>
+          <p>Add the first game, or connect your team app (like TeamSnap) so its schedule, and every change to it, shows up here.</p>
+          <div class="stack"><button class="btn navy" data-action="add-event">Add an event</button>
           <button class="btn outline" data-action="add-feed">Connect a team calendar</button>
           ${d.calendar.combined ? '' : '<button class="btn outline" data-action="add-family">Combine other families (for grandparents)</button>'}</div></div>`
-      : `<div class="empty"><p class="empty-emoji" aria-hidden="true">🏟️</p><h3>Nothing scheduled yet</h3><p>The organizer hasn’t added events. Check back soon.</p></div>`;
+      : `<div class="empty"><p class="empty-emoji" aria-hidden="true">🏟️</p><h3>No games yet</h3><p>When the family adds them, they’ll show up here on their own. Keep this link and check back.</p></div>`;
   } else if (!all.length) {
     body = `<div class="empty"><p class="empty-emoji" aria-hidden="true">🔍</p><h3>No events match</h3>
       <p>${f.range === 'today' ? 'Nothing is scheduled today for this selection.' : f.range === 'week' ? 'Nothing else is scheduled this week for this selection.' : f.range === 'date' ? `Nothing is scheduled on ${esc(dayLong(f.date))} for this selection.` : 'There are no upcoming events for this selection.'}</p>
@@ -556,7 +556,7 @@ function viewGuide() {
         ${d.calendar.combined ? box('removed', `I removed any separate subscriptions already included here${included.length ? ` (${esc(included.join(', '))})` : ''}, so events don’t show twice.`) : ''}
         ${box('alerts', 'I checked that alerts are turned on for this calendar in my calendar app.')}
         <p class="small muted">Saved on this device only.</p>`, !!(checks.subscribed && checks.alerts && (!d.calendar.combined || checks.removed)))}
-      ${guideStep(3, 'Save skcedule to your home screen', `
+      ${guideStep(3, 'Add skcedule to your home screen', `
         <p>Open the live schedule with one tap, like an app.</p>
         ${isStandalone() ? '<p class="small muted">You’re already using the saved app.</p>' : '<button class="btn outline" data-action="install">Show me how</button>'}`, !!checks.installed || isStandalone())}
     </ol>`;
@@ -586,11 +586,12 @@ export function viewCalendar() {
       <div class="top-row">
         <a class="brand" href="/" data-link aria-label="skcedule home">${SHIELD}${WORDMARK}</a>
         ${d.editing
-    ? '<button class="lock-btn on" data-action="lock"><span aria-hidden="true">✏️</span> Editing · Lock</button>'
-    : '<button class="lock-btn quiet" data-action="unlock" aria-label="View only. Unlock editing"><span aria-hidden="true">🔒</span> Unlock</button>'}
+    ? '<button class="lock-btn on" data-action="lock"><span aria-hidden="true">✏️</span> Done editing</button>'
+    : '<button class="lock-btn quiet" data-action="unlock" aria-label="View only. Parents: unlock editing"><span aria-hidden="true">🔒</span> Parents: edit</button>'}
       </div>
       <h1>${esc(d.calendar.name)}</h1>
       <p class="top-sub">Times shown in ${esc(state.zone.label)}</p>
+      ${d.editing ? '' : '<p class="top-sub">This page always has the latest schedule. Bookmark it, or tap Add to my calendar to see games in your phone’s calendar.</p>'}
       <div class="top-actions">
         <button class="btn gold" data-action="share">Share calendar</button>
         <button class="btn outline-light" data-action="subscribe">Add to my calendar</button>
@@ -607,7 +608,7 @@ export function viewCalendar() {
     </main>
     <footer class="foot">
       <button class="linklike" data-action="open-guide">Setup guide</button>
-      <button class="linklike" data-action="install">Save as app</button>
+      <button class="linklike" data-action="install">Add to home screen</button>
       <button class="linklike" data-action="reload">Refresh</button>
       <p class="small">Events update here first. Calendar apps can take a few hours to catch up.</p>
     </footer>
@@ -620,13 +621,13 @@ export function viewHome() {
     <header class="hero">
       <div class="hero-mark">${SHIELD}<p class="wordmark big">${MARK}</p></div>
       <h1>Every game.<br>One family calendar.</h1>
-      <p class="hero-sub">Put the kids’ games, practices and events in one place. Relatives open a link to see when and where to show up — no account, no app store.</p>
+      <p class="hero-sub">Put the kids’ games, practices and events in one place. Connect TeamSnap or another team app, and changes flow in on their own. Relatives open one link to see when and where to show up. No account, nothing to download.</p>
       <div class="stack">
         <a class="btn gold" href="/new" data-link>Create your family calendar</a>
-        <button class="btn outline-light" type="button" data-action="create-with-link" aria-describedby="link-how">Create with Link</button>
+        <button class="btn outline-light" type="button" data-action="create-with-link" aria-describedby="link-how">Start from TeamSnap or a team app</button>
         <a class="btn outline-light" href="/new?for=grandparents" data-link>Set up for grandparents</a>
       </div>
-      <p class="hero-how" id="link-how"><strong>Already have a team calendar?</strong> Go to your team’s calendar app, copy its iCal or sharing link, then come back and tap Create with Link.</p>
+      <p class="hero-how" id="link-how"><strong>Already have a team calendar?</strong> Go to your team’s calendar app, copy its calendar link, then come back and tap Start from TeamSnap or a team app.</p>
     </header>
     <main id="main" tabindex="-1">
       ${recent.length ? `<section class="panel"><h2>On this device</h2><ul class="recent">${recent.map((r) => `<li><a href="/c/${esc(r.key)}" data-link><span aria-hidden="true">🗓️</span> ${esc(r.name)}</a></li>`).join('')}</ul></section>` : ''}
@@ -664,8 +665,8 @@ export function viewHome() {
       <section class="panel how">
         <h2>How it works</h2>
         <ol class="plain">
-          <li><span aria-hidden="true">🏀</span><div><strong>Add games</strong> or connect a team’s calendar feed.</div></li>
-          <li><span aria-hidden="true">📣</span><div><strong>Share one view-only link.</strong> Viewers never need a password.</div></li>
+          <li><span aria-hidden="true">🏀</span><div><strong>Add games</strong>, or connect your team app. Time changes and cancellations update by themselves.</div></li>
+          <li><span aria-hidden="true">📣</span><div><strong>Share one link.</strong> It always shows the latest schedule, and nobody needs a password.</div></li>
           <li><span aria-hidden="true">👵</span><div><strong>Combine families</strong> so grandparents get one weekly plan.</div></li>
         </ol>
       </section>

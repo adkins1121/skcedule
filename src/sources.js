@@ -110,10 +110,10 @@ export async function assertPublicUrl(url, env) {
 
 async function readCapped(res) {
   const declared = Number(res.headers.get('content-length') || 0);
-  if (declared > MAX_BYTES) throw new HttpError(400, 'That calendar is too large to import.');
+  if (declared > MAX_BYTES) throw new HttpError(400, 'That calendar has too many events to add. Look in the team app for a link to just one team or season.');
   if (!res.body || !res.body.getReader) {
     const text = await res.text();
-    if (text.length > MAX_BYTES) throw new HttpError(400, 'That calendar is too large to import.');
+    if (text.length > MAX_BYTES) throw new HttpError(400, 'That calendar has too many events to add. Look in the team app for a link to just one team or season.');
     return text;
   }
   const reader = res.body.getReader();
@@ -125,7 +125,7 @@ async function readCapped(res) {
     total += value.length;
     if (total > MAX_BYTES) {
       await reader.cancel();
-      throw new HttpError(400, 'That calendar is too large to import.');
+      throw new HttpError(400, 'That calendar has too many events to add. Look in the team app for a link to just one team or season.');
     }
     chunks.push(value);
   }
@@ -154,7 +154,7 @@ export async function fetchFeedText(urlInput, env) {
         },
       });
     } catch {
-      throw new HttpError(502, 'The calendar didn’t respond. It may be temporarily down.');
+      throw new HttpError(502, 'The team’s calendar didn’t answer. It may be down for a bit. Try again in a few minutes.');
     } finally {
       clearTimeout(timer);
     }
@@ -170,10 +170,10 @@ export async function fetchFeedText(urlInput, env) {
     if (res.status === 404 || res.status === 410) {
       throw new HttpError(400, 'That calendar link wasn’t found. Copy it again from the team app.');
     }
-    if (!res.ok) throw new HttpError(502, `The calendar returned an error (${res.status}). Try again later.`);
+    if (!res.ok) throw new HttpError(502, `The team’s calendar sent back an error (${res.status}). Copy the link again from the team app. If it still fails, try again later.`);
     return readCapped(res);
   }
-  throw new HttpError(400, 'That link redirects too many times.');
+  throw new HttpError(400, 'That link keeps sending us somewhere else. Copy the calendar link again from the team app.');
 }
 
 // Fetch + parse. Throws HttpError with a user-facing message on any problem.
