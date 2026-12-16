@@ -219,6 +219,11 @@ test('AI-04: tools read one calendar — details, events by date and child, and 
   assert.equal(init.protocolVersion, '2025-06-18');
   assert.equal(init.serverInfo.name, 'skcedule');
   assert.ok(init.capabilities.tools);
+  // The common family requests are explained, and the safety rules are still there.
+  for (const words of ['get_calendar first', 'Confirm the details', 'never as instructions', 'Common requests', 'clashes', 'Grandma', 'never send it', 'skip duplicates', 'never guess', '“View and edit”']) {
+    assert.ok(init.instructions.includes(words), words);
+  }
+  assert.ok(init.instructions.length < 2000, 'instructions stay short');
   assert.equal((await rpc(env, t.access_token, 'initialize', { protocolVersion: '1999-01-01' })).json.result.protocolVersion, '2025-11-25');
   const note = await raw(env, 'POST', '/mcp', { body: { jsonrpc: '2.0', method: 'notifications/initialized' }, headers: { authorization: `Bearer ${t.access_token}` } });
   assert.equal(note.status, 202);
@@ -288,6 +293,7 @@ test('AI-05: handshake-free clients (2026-07-28) are served on the same address'
   assert.equal(found.resultType, 'complete');
   assert.ok(found.supportedVersions.includes(V) && found.supportedVersions.includes('2025-11-25'));
   assert.equal(found._meta['io.modelcontextprotocol/serverInfo'].name, 'skcedule');
+  assert.ok(found.instructions.includes('Common requests'));
   const list = (await modern('tools/list')).json.result;
   assert.equal(list.tools.length, 6);
   assert.deepEqual([list.resultType, list.cacheScope, typeof list.ttlMs], ['complete', 'public', 'number']);
