@@ -21,7 +21,7 @@ npm run dev          # http://127.0.0.1:8787  (the local database sets itself up
 ## Check it
 
 ```sh
-npm test                                              # 80 server tests (node:test, in-memory SQLite)
+npm test                                              # 84 server tests (node:test, in-memory SQLite)
 BASE=http://127.0.0.1:8787 node scripts/e2e.mjs       # 20 browser journeys (23 with MCP=1 against a server started with MCP_ENABLED=1) (needs Playwright + npm run dev)
 BASE=http://127.0.0.1:8787 KEY=<calendar key> node scripts/a11y.mjs   # axe-core scan of 25 screens
 ```
@@ -56,6 +56,34 @@ on a domain verified with [Resend](https://resend.com)). Setting them turns on t
   emails the viewing link of every calendar it is saved on. Links only go to the saved inbox, the page
   answers the same way for known and unknown addresses, and requests are limited per address and per
   connection. Until the two variables are set, these screens stay hidden.
+
+## Database backups
+
+The Node server backs up its own database once a week (Railway's backup schedules need the Pro plan).
+Every hour it checks the newest copy; when that copy is a week old it writes a fresh one with SQLite's
+`VACUUM INTO`, a clean, complete database file, to `/data/backups/skedule-<date>.db`, and keeps the newest 4.
+The log shows `database backup {...}` or `database backup failed`.
+
+Copies on the volume do not survive losing the volume, so also send each copy off Railway. With these
+service variables set, every weekly copy is gzipped and uploaded to S3-compatible storage:
+
+| Variable | Example |
+| --- | --- |
+| `BACKUP_S3_ENDPOINT` | `https://<account id>.r2.cloudflarestorage.com` |
+| `BACKUP_S3_BUCKET` | `skcedule-backups` |
+| `BACKUP_S3_ACCESS_KEY_ID`, `BACKUP_S3_SECRET_ACCESS_KEY` | an R2 API token with Object Read & Write on that bucket only |
+| `BACKUP_S3_REGION` | optional, defaults to `auto` (right for R2) |
+
+Cloudflare R2 setup: R2 → Create bucket `skcedule-backups` (keep it private) → Manage R2 API tokens →
+Create token with *Object Read & Write* scoped to that bucket → copy the endpoint, key id and secret into the
+Railway service variables. To keep storage small, add a lifecycle rule on the bucket that deletes objects
+after 90 days. The database holds families' calendars and private team-feed links, so the bucket must stay private.
+
+To restore: put the copy you want at `/data/restore.db` and restart the service. At startup the server
+moves it into place as the database before opening it, and logs `database restored`. From your machine:
+`railway ssh --service skedule`, then `cp /data/backups/skedule-<date>.db /data/restore.db`, then restart the
+service in Railway. (For an off-site copy, download it from the bucket and `gunzip` it first.)
+To check a copy first on your own machine: `sqlite3 skedule-<date>.db "SELECT count(*) FROM calendars"`.
 
 ## Claude / ChatGPT connection (off by default)
 

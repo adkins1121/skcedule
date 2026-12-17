@@ -4,10 +4,13 @@
 //   PORT                        port to listen on (Railway sets it)
 //   DATA_DIR                    folder for skedule.db; defaults to the mounted volume, else ./data
 //   RESEND_API_KEY, MAIL_FROM   optional: turn on the weekly email
+//   BACKUP_S3_ENDPOINT, BACKUP_S3_BUCKET, BACKUP_S3_ACCESS_KEY_ID, BACKUP_S3_SECRET_ACCESS_KEY
+//                               optional: also upload the weekly database backup to S3-compatible
+//                               storage such as Cloudflare R2 (BACKUP_S3_REGION defaults to auto)
 //   PUBLIC_ORIGIN               optional: the site's own address, e.g. https://www.example.com. Other hosts
 //                               redirect to it, and email links use it (default: the Railway domain)
 import { createServer } from 'node:http';
-import { mkdirSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { handleRequest } from './src/app.js';
@@ -15,12 +18,24 @@ import { embeddedAssets } from './src/static.js';
 import { SqliteD1 } from './src/sqlite-d1.js';
 import { mailEnabled, runWeeklyEmail } from './src/mail.js';
 import { isMediaPath, serveMedia } from './src/media.js';
+import { backupDue, offsiteConfig, runBackup } from './src/backup.js';
 
 const port = Number(process.env.PORT) || 8080;
 const dataDir = process.env.DATA_DIR || process.env.RAILWAY_VOLUME_MOUNT_PATH || join(process.cwd(), 'data');
 mkdirSync(dataDir, { recursive: true });
 
-const db = new SqliteD1(join(dataDir, 'skedule.db'));
+// Restoring a backup: put the copy at <data>/restore.db and restart. It replaces the database
+// before it is opened, so nothing is writing to the file while it is swapped.
+const dbFile = join(dataDir, 'skedule.db');
+const restoreFile = join(dataDir, 'restore.db');
+if (existsSync(restoreFile)) {
+  rmSync(`${dbFile}-wal`, { force: true });
+  rmSync(`${dbFile}-shm`, { force: true });
+  renameSync(restoreFile, dbFile);
+  console.log(`database restored from ${restoreFile}`);
+}
+
+const db = new SqliteD1(dbFile);
 // Every migration is idempotent (CREATE … IF NOT EXISTS), so all of them run at each start.
 const migrationsDir = new URL('./migrations/', import.meta.url);
 for (const file of readdirSync(migrationsDir).filter((f) => f.endsWith('.sql')).sort()) {
@@ -146,6 +161,24 @@ async function weeklyEmailTick() {
 const mailTimer = setInterval(weeklyEmailTick, 60 * 60 * 1000);
 mailTimer.unref();
 setTimeout(weeklyEmailTick, 60 * 1000).unref();
+
+// Weekly backup: checked hourly; a copy is written when the newest one is a week old.
+let backupRunning = false;
+async function backupTick() {
+  if (backupRunning || !backupDue(dataDir, Date.now())) return;
+  backupRunning = true;
+  try {
+    console.log('database backup', JSON.stringify(await runBackup(db.raw, dataDir, process.env, Date.now())));
+  } catch (err) {
+    console.error('database backup failed', err);
+  } finally {
+    backupRunning = false;
+  }
+}
+const backupTimer = setInterval(backupTick, 60 * 60 * 1000);
+backupTimer.unref();
+setTimeout(backupTick, 2 * 60 * 1000).unref();
+console.log(`weekly database backup on; off-site copy ${offsiteConfig(process.env) ? 'on' : 'off'}`);
 
 function shutdown() {
   server.close(() => {
