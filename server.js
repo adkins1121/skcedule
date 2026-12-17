@@ -4,6 +4,7 @@
 //   PORT                        port to listen on (Railway sets it)
 //   DATA_DIR                    folder for skedule.db; defaults to the mounted volume, else ./data
 //   RESEND_API_KEY, MAIL_FROM   optional: turn on the weekly email
+//   SUPPORT_EMAIL               optional: help inbox shown on the Help page (/help)
 //   PUBLIC_ORIGIN               optional: the site's own address, e.g. https://www.example.com. Other hosts
 //                               redirect to it, and email links use it (default: the Railway domain)
 import { createServer } from 'node:http';
@@ -32,6 +33,7 @@ const env = {
   ASSETS: embeddedAssets,
   RESEND_API_KEY: process.env.RESEND_API_KEY,
   MAIL_FROM: process.env.MAIL_FROM,
+  SUPPORT_EMAIL: process.env.SUPPORT_EMAIL,
   MCP_ENABLED: process.env.MCP_ENABLED,
 };
 const ctx = { waitUntil: (p) => Promise.resolve(p).catch((err) => console.error('background task failed', err)) };

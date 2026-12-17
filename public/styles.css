@@ -453,3 +453,30 @@ dialog::backdrop { background: rgba(8, 18, 38, .62); }
   .tabs button { font-size: .75rem; letter-spacing: 0; }
   .chip.two-line strong { font-size: .75rem; letter-spacing: .02em; }
 }
+
+/* ---------- help page (/help) ---------- */
+/* Written for grandparents: large text, whole-row tap targets, one answer open at a time is fine. */
+
+.top-help { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; margin-top: 8px; color: #fff; font-weight: 650; text-decoration: none; }
+.top-help-t { text-decoration: underline; text-underline-offset: 3px; }
+.top-help-q { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--gold-500); color: var(--navy-900); font-weight: 800; font-size: .875rem; text-decoration: none; }
+
+.faq-main { display: grid; gap: 22px; }
+.back-btn { justify-self: start; }
+.faq-group { display: grid; gap: 10px; }
+.faq-group h2 { font-size: 1.25rem; }
+.faq { background: var(--paper); border: 2px solid var(--line-soft); border-radius: var(--radius); box-shadow: var(--shadow); scroll-margin-top: 12px; }
+.faq[open] { border-color: var(--navy-100); }
+.faq > summary { list-style: none; min-height: 60px; padding: 14px 16px; gap: 12px; justify-content: space-between; font-size: 1.125rem; line-height: 1.35; border-radius: calc(var(--radius) - 2px); }
+.faq > summary::-webkit-details-marker { display: none; }
+.faq > summary:hover { background: var(--navy-50); }
+.faq[open] > summary { margin-bottom: 0; border-bottom: 2px solid var(--line-soft); border-radius: calc(var(--radius) - 2px) calc(var(--radius) - 2px) 0 0; }
+.faq-icon { flex: none; width: 32px; height: 32px; border-radius: 50%; background: var(--navy-900); position: relative; }
+.faq-icon::before, .faq-icon::after { content: ""; position: absolute; left: 9px; right: 9px; top: 15px; height: 2px; background: #fff; }
+.faq-icon::after { transform: rotate(90deg); transition: transform .15s; }
+.faq[open] .faq-icon::after { transform: rotate(0deg); }
+.faq-a { padding: 14px 16px 18px; display: grid; gap: 10px; font-size: 1.0625rem; line-height: 1.5; }
+.faq-a a { color: var(--navy-700); font-weight: 650; }
+.faq-help .btn { justify-self: start; }
+.help-line { text-align: center; margin-top: 8px; }
+@media (prefers-reduced-motion: reduce) { .faq-icon::after { transition: none; } }

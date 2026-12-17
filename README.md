@@ -57,6 +57,17 @@ on a domain verified with [Resend](https://resend.com)). Setting them turns on t
   answers the same way for known and unknown addresses, and requests are limited per address and per
   connection. Until the two variables are set, these screens stay hidden.
 
+## Help page
+
+`/help` is a short questions-and-answers page in plain words, written for grandparents and other
+relatives as much as for parents. Its text lives in `public/faq.js`; each question has an id, so any
+screen can link straight to an answer (for example `/help#phone-calendar`). It is linked from the
+home page, the calendar header and footer, the "Add to my calendar" sheet, error pages and the
+weekly email.
+
+Set the `SUPPORT_EMAIL` service variable (for example `help@your-domain`) to add an "Email skcedule
+help" button to the page. Without it, the page tells people to ask the parent who shared the calendar.
+
 ## Claude / ChatGPT connection (off by default)
 
 Setting the service variable `MCP_ENABLED=1` turns on a connector address, `https://<your site>/mcp`,

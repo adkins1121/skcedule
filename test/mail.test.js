@@ -106,6 +106,8 @@ test('MAIL-02: one recipient per message, once per week, idempotent, retried aft
     assert.match(m.html, /Directions/);
     assert.match(m.idempotencyKey, /^plan-sub_[a-z0-9]+-2026-12-13$/);
     assert.match(m.headers['List-Unsubscribe'], /unsubscribe/);
+    assert.match(m.text, /Questions\? Easy answers: https:\/\/skedule\.test\/help/);
+    assert.match(m.html, /href="https:\/\/skedule\.test\/help"/);
   }
   assert.equal(new Set(env.mail.map((m) => m.idempotencyKey)).size, 2);
 

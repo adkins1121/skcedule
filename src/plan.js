@@ -135,7 +135,7 @@ function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
-export function planHtml(plan, { liveUrl, calendarName, unsubscribeUrl }) {
+export function planHtml(plan, { liveUrl, calendarName, unsubscribeUrl, helpUrl }) {
   const parts = [];
   parts.push(`<div style="font-family:Arial,Helvetica,sans-serif;max-width:560px;margin:0 auto;color:#12213f">`);
   parts.push(`<div style="background:#12213f;color:#f2c230;padding:16px 20px;font-size:22px;font-weight:800;color:#ffffff">s<span style="color:#f5b921">kc</span>edule</div>`);
@@ -161,6 +161,7 @@ export function planHtml(plan, { liveUrl, calendarName, unsubscribeUrl }) {
     }
   }
   if (liveUrl) parts.push(`<p style="margin-top:24px">Times can change after this email goes out. The live calendar always has the latest: <a href="${esc(liveUrl)}" style="color:#1d4ed8">Open the live calendar</a></p>`);
+  if (helpUrl) parts.push(`<p style="margin-top:20px">Questions about the link or your phone’s calendar? <a href="${esc(helpUrl)}" style="color:#1d4ed8">Read the easy answers</a></p>`);
   if (unsubscribeUrl) parts.push(`<p style="margin-top:24px;font-size:12px;color:#6b7280">You asked for this weekly email. <a href="${esc(unsubscribeUrl)}" style="color:#6b7280">Unsubscribe</a></p>`);
   parts.push(`</div></div>`);
   return parts.join('');

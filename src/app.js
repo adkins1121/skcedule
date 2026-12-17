@@ -18,7 +18,7 @@ import { buildIcs } from './ics.js';
 import { buildPlan, planText, planSundays, nextPlanSunday } from './plan.js';
 import { localDate, addDays, weekdayOf } from './time.js';
 import {
-  mailEnabled, requestSubscription, tokenInfo, confirmSubscription, unsubscribe, normalizeEmail,
+  mailEnabled, supportEmail, requestSubscription, tokenInfo, confirmSubscription, unsubscribe, normalizeEmail,
   linkEmailInfo, saveLinkEmail, removeLinkEmail, confirmLinkEmail, sendCalendarLinks,
 } from './mail.js';
 
@@ -263,7 +263,7 @@ async function api(request, env, url, method, ctx) {
   }
 
   if (parts[0] === 'config' && parts.length === 1 && method === 'GET') {
-    return json({ emailEnabled: mailEnabled(env) });
+    return json({ emailEnabled: mailEnabled(env), supportEmail: supportEmail(env) });
   }
 
   // The approve screen for a Claude / ChatGPT connection.
