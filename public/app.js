@@ -5,9 +5,10 @@ import {
   canReadClipboard, readClipboardLink, clipboardProblem,
 } from './ui.js';
 import {
-  state, PAGE_SIZE, viewHome, viewNew, viewCode, viewCalendar, viewEmailPage, viewProblem, viewLoading, viewConnect,
+  state, PAGE_SIZE, viewHome, viewNew, viewCode, viewCalendar, viewEmailPage, viewProblem, viewLoading, viewConnect, viewPrivacy,
   eventWhen, childList, timeZoneOptions, checklist, linkStatus,
 } from './views.js';
+import { track, startAnalytics, appOf, setAnalyticsOff } from './analytics.js';
 
 let installPrompt = null;
 let subExtras = true;
@@ -32,6 +33,7 @@ function parseRoute() {
     }
     return { name: 'connect', request };
   }
+  if (path === '/privacy') return { name: 'privacy' };
   if (path === '/') return { name: 'home' };
   return { name: 'missing' };
 }
@@ -55,6 +57,7 @@ async function onRoute() {
       resetFilters();
       render();
       await loadCalendar();
+      trackCalendarOpen();
     } else {
       render();
     }
@@ -87,6 +90,17 @@ async function onRoute() {
   }
   window.scrollTo(0, 0);
   $('#main')?.focus({ preventScroll: true });
+  const r = state.route;
+  if (r.name !== 'cal') track('page_view', { page: r.name === 'new' && r.withLink ? 'new_link' : r.name });
+}
+
+// Analytics: one calendar page view per visit, and a "shared link" visit when the person can't
+// edit (a relative who opened the viewing link). Only the tab and role are sent, never the link.
+function trackCalendarOpen() {
+  if (!state.data) return;
+  const role = state.data.editing ? 'editor' : 'viewer';
+  track('page_view', { page: 'calendar', tab: state.tab, role });
+  if (role === 'viewer') track('shared_link_view', { tab: state.tab });
 }
 
 function resetFilters() {
@@ -103,14 +117,20 @@ function resetFilters() {
 
 const calApi = () => `/api/c/${state.route.key}`;
 
+// Server settings, fetched once. A failure leaves them unknown and tries again next time.
+let configRequest = null;
+function fetchConfig() {
+  configRequest ||= api('GET', '/api/config').then((c) => (state.config = c)).catch(() => {
+    configRequest = null;
+    return null;
+  });
+  return configRequest;
+}
+
 // The home page offers “Lost your link?” only when the server can send email.
 async function loadConfig() {
   if (state.config) return;
-  try {
-    state.config = await api('GET', '/api/config');
-  } catch {
-    return; // the form stays hidden; everything else on the page works
-  }
+  if (!(await fetchConfig())) return; // the form stays hidden; everything else on the page works
   const name = state.route.name;
   if ((name !== 'home' && name !== 'new') || !state.config.emailEnabled || state.codeScreen || $('#dialog').open) return;
   // Re-render to show the email fields, keeping anything already typed and where the cursor is.
@@ -173,6 +193,9 @@ function render() {
   } else if (r.name === 'email') {
     html = viewEmailPage(emailInfo, emailDone);
     title = `${r.kind === 'links' ? 'Calendar link' : 'Weekly email'} · skcedule`;
+  } else if (r.name === 'privacy') {
+    html = viewPrivacy();
+    title = 'Privacy · skcedule';
   } else if (r.name === 'connect') {
     html = viewConnect(connectInfo);
     title = 'Connect an assistant · skcedule';
@@ -199,9 +222,11 @@ function render() {
 }
 
 function setTab(tab) {
+  const changed = tab !== state.tab;
   state.tab = tab;
   history.replaceState({}, '', location.pathname + (tab === 'upcoming' ? '' : '#' + tab));
   render();
+  if (changed && state.data) track('page_view', { page: 'calendar', tab, role: state.data.editing ? 'editor' : 'viewer' });
 }
 
 // ---------- dialogs ----------
@@ -668,11 +693,18 @@ const actions = {
   lock: () => run(() => api('POST', `${calApi()}/lock`, {}), { success: 'Editing locked on this device' }),
 
   share: () => showShare(),
-  'copy-link': () => { copyText(`${location.origin}/c/${state.data.calendar.key}`, 'Viewing link copied'); if (state.data.editing) markCheck('shared'); },
+  'analytics-off': () => { setAnalyticsOff(true); render(); toast('Visits on this device won’t be counted'); },
+  'analytics-on': () => { setAnalyticsOff(false); render(); toast('Thanks. Visits will be counted again'); },
+  'copy-link': () => {
+    copyText(`${location.origin}/c/${state.data.calendar.key}`, 'Viewing link copied');
+    if (state.data.editing) markCheck('shared');
+    track('share', { method: 'copy_link', content_type: 'viewing_link' });
+  },
   'native-share': async () => {
     try {
       await navigator.share({ title: state.data.calendar.name, text: `${state.data.calendar.name}’s games and practices. Tap to see when and where. This link always shows the latest schedule, so save it and keep using it.`, url: `${location.origin}/c/${state.data.calendar.key}` });
       if (state.data.editing) markCheck('shared');
+      track('share', { method: 'share_sheet', content_type: 'viewing_link' });
     } catch { /* dismissed */ }
   },
   subscribe: () => showSubscribe(),
@@ -865,6 +897,7 @@ const forms = {
     try {
       const res = await api('POST', '/api/calendars', { name: f.name, kids: f.kids || '', tz: f.tz, password: f.password, email: f.email || undefined });
       const grandparents = state.route.grandparents;
+      track('sign_up', { method: 'blank', audience: grandparents ? 'grandparents' : 'family' });
       history.replaceState({}, '', `/c/${res.key}`);
       state.route = { name: 'cal', key: res.key };
       resetFilters();
@@ -899,6 +932,9 @@ const forms = {
     btn.textContent = 'Checking the link…';
     try {
       const res = await api('POST', '/api/calendars', { name: f.name, kids: '', tz: f.tz, password: f.password, link: f.link, email: f.email || undefined });
+      const joined = res.connected && res.connected.kind === 'family';
+      track('sign_up', { method: joined ? 'family_link' : 'team_link', audience: 'family' });
+      if (res.connected) track('feed_added', joined ? { kind: 'family' } : { kind: 'team_app', app: appOf(f.link) });
       history.replaceState({}, '', `/c/${res.key}`);
       state.route = { name: 'cal', key: res.key };
       state.link = { value: '', status: null };
@@ -968,6 +1004,7 @@ const forms = {
         : api('POST', `${calApi()}/sources`, { kind: 'ical', name: f.name, child: f.child, url: f.url })),
       { success: (r) => (r.imported !== undefined ? `Connected. ${r.imported} event${r.imported === 1 ? '' : 's'} added, and changes in the team app will show up here automatically.` : 'Saved') },
     );
+    if (res && !f.id) track('feed_added', { kind: 'team_app', app: appOf(f.url) });
     if (res) closeDialog();
     else if (document.contains(btn)) { btn.disabled = false; btn.textContent = f.id ? 'Save' : 'Connect calendar'; }
   },
@@ -980,6 +1017,7 @@ const forms = {
         : api('POST', `${calApi()}/sources`, { kind: 'family', link: f.link, name: f.name })),
       { success: f.id ? 'Saved' : 'Family added' },
     );
+    if (res && !f.id) track('feed_added', { kind: 'family' });
     if (res) closeDialog();
   },
 
@@ -1118,6 +1156,10 @@ if ('serviceWorker' in navigator) {
 }
 
 initDialog();
+fetchConfig().then((c) => {
+  startAnalytics(c);
+  if (state.route.name === 'privacy') render();
+});
 onRoute();
 
 // Exposed for automated checks only.

@@ -170,6 +170,7 @@ main > h2, .tab-panel > h2, .plan-head h2, .panel h2 {
 .btn-sub { font-weight: 500; font-size: .875rem; opacity: .85; }
 
 .linklike { background: none; border: 0; padding: 10px 4px; min-height: 44px; color: var(--navy-700); font-weight: 650; text-decoration: underline; text-underline-offset: 3px; }
+a.linklike { display: inline-flex; align-items: center; }
 .linklike.danger { color: var(--danger); }
 p .linklike { padding: 0; min-height: 0; display: inline; }
 
@@ -331,6 +332,7 @@ details.more > * + * { margin-top: 10px; }
 .recent a { display: flex; gap: 10px; align-items: center; min-height: 48px; padding: 8px 12px; border: 2px solid var(--line-soft); border-radius: 12px; font-weight: 700; text-decoration: none; color: var(--navy-900); }
 .recent a:hover { border-color: var(--navy-900); }
 .plain { display: grid; gap: 12px; }
+.bullets { list-style: disc; padding-left: 1.25em; display: grid; gap: 6px; margin-bottom: 12px; }
 .plain li { display: flex; gap: 12px; align-items: flex-start; }
 .plain li > span { font-size: 1.5rem; line-height: 1.2; }
 

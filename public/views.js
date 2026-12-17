@@ -1,5 +1,6 @@
 // Page rendering. Every function returns an HTML string built from `state`.
 import { esc, typeOf, TYPES, addDays, weekdayOf, dayShort, dayLong, monthLong, ago, directionsUrl, store, isStandalone, canReadClipboard } from './ui.js';
+import { analyticsOff, browserOptOut } from './analytics.js';
 
 export const PAGE_SIZE = 30;
 
@@ -610,6 +611,7 @@ export function viewCalendar() {
       <button class="linklike" data-action="open-guide">Setup guide</button>
       <button class="linklike" data-action="install">Add to home screen</button>
       <button class="linklike" data-action="reload">Refresh</button>
+      <a class="linklike" href="/privacy" data-link>Privacy</a>
       <p class="small">Events update here first. Calendar apps can take a few hours to catch up.</p>
     </footer>
     ${d.editing && (tab === 'upcoming' || tab === 'month') ? '<button class="fab" data-action="add-event"><span aria-hidden="true">＋</span> Add event</button>' : ''}`;
@@ -670,7 +672,8 @@ export function viewHome() {
           <li><span aria-hidden="true">👵</span><div><strong>Combine families</strong> so grandparents get one weekly plan.</div></li>
         </ol>
       </section>
-    </main>`;
+    </main>
+    <footer class="foot"><a class="linklike" href="/privacy" data-link>Privacy</a></footer>`;
 }
 
 export function timeZoneOptions(selected) {
@@ -876,3 +879,46 @@ export function viewLoading() {
 }
 
 export { TYPES };
+
+// Privacy: plain-language summary of what skcedule keeps and what it counts, with a switch
+// to stop counting visits on this device.
+export function viewPrivacy() {
+  const counting = state.config && state.config.analytics;
+  const browserSaysNo = browserOptOut();
+  const off = analyticsOff();
+  const toggle = !counting ? ''
+    : browserSaysNo ? '<p class="notice ok" role="status">Your browser asks sites not to track you, so skcedule doesn’t count your visits.</p>'
+      : off ? `<p class="notice ok" role="status">Visits on this device aren’t being counted.</p>
+        <button class="btn outline" data-action="analytics-on">Count my visits again</button>`
+        : '<button class="btn outline" data-action="analytics-off">Don’t count my visits on this device</button>';
+  return `
+    <header class="top slim">
+      <div class="top-row"><a class="brand" href="/" data-link aria-label="skcedule home">${SHIELD}${WORDMARK}</a></div>
+      <h1>Privacy</h1>
+      <p class="top-sub">The short version: your family’s schedule is only for the people you share the link with. We never sell it, and we never show ads.</p>
+    </header>
+    <main id="main" tabindex="-1">
+      <section class="panel">
+        <h2>What skcedule keeps</h2>
+        <ul class="bullets">
+          <li>Your calendar: its name, the children’s names you type, and the games, practices and events on it.</li>
+          <li>Team calendar links you connect (such as TeamSnap), so changes there show up here.</li>
+          <li>The editing password and recovery code, stored scrambled so nobody can read them back.</li>
+          <li>An email address, only if you choose to add one for the weekly email or to get your link back.</li>
+          <li>If you connect Claude or ChatGPT, a record of that connection. It reaches only the one calendar you approve, and you can remove it in Manage.</li>
+        </ul>
+        <p>Anyone with the viewing link can see the calendar, so share it only with people you trust. Your calendar data is stored on our hosting provider, Railway, and emails are sent through Resend.</p>
+      </section>
+      <section class="panel">
+        <h2>What we count</h2>
+        <p>To learn what’s working, skcedule counts a few things with Google Analytics: new calendars, links shared, team apps connected, visits to shared links, and how many people come back each week.</p>
+        <p>These counts go through skcedule first, which removes everything personal. Google never gets your calendar link, names, events, places, email address or internet address. No Google code runs on the page, there are no cookies for this, and nothing is used for ads. Your device keeps a random number so a return visit counts as the same person.</p>
+        ${toggle}
+      </section>
+      <section class="panel">
+        <h2>Questions</h2>
+        <p>If someone shared a calendar with you, ask them. They can change or remove events at any time.</p>
+        <a class="btn outline" href="/" data-link>Go to skcedule home</a>
+      </section>
+    </main>`;
+}

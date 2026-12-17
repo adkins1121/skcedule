@@ -21,7 +21,7 @@ npm run dev          # http://127.0.0.1:8787  (the local database sets itself up
 ## Check it
 
 ```sh
-npm test                                              # 80 server tests (node:test, in-memory SQLite)
+npm test                                              # 87 server tests (node:test, in-memory SQLite)
 BASE=http://127.0.0.1:8787 node scripts/e2e.mjs       # 20 browser journeys (23 with MCP=1 against a server started with MCP_ENABLED=1) (needs Playwright + npm run dev)
 BASE=http://127.0.0.1:8787 KEY=<calendar key> node scripts/a11y.mjs   # axe-core scan of 25 screens
 ```
@@ -56,6 +56,37 @@ on a domain verified with [Resend](https://resend.com)). Setting them turns on t
   emails the viewing link of every calendar it is saved on. Links only go to the saved inbox, the page
   answers the same way for known and unknown addresses, and requests are limited per address and per
   connection. Until the two variables are set, these screens stay hidden.
+
+## Analytics (off by default)
+
+skcedule can count signups, links shared, team apps connected, visits to shared links and weekly use
+in Google Analytics 4. It is off until two service variables are set:
+
+- `GA_MEASUREMENT_ID`: the web stream's Measurement ID (`G-…`).
+- `GA_API_SECRET`: a Measurement Protocol API secret for that stream.
+
+**How it works.** No Google script runs in the browser and no cookies are set. The page posts a
+small event to `POST /api/hit`; `src/analytics.js` checks it against a fixed list of events and
+values and forwards what passes to GA4 with the Measurement Protocol. Pages are reported by type
+(`/calendar/month`), never by their real address, so viewing keys, calendar and children's names,
+event titles, places, email addresses and the visitor's IP never reach Google. A browser keeps a
+random ID in localStorage so return visits count as the same user. Browsers sending Global Privacy
+Control or Do Not Track are not counted, and anyone can turn counting off on `/privacy`.
+
+| Event | When | Values |
+| --- | --- | --- |
+| `page_view` | each page, and each calendar tab | `page`, `tab`, `role` (`viewer`/`editor`) |
+| `sign_up` | a calendar is created | `method` (`blank`, `team_link`, `family_link`), `audience` |
+| `share` | the viewing link is copied or sent | `method` (`copy_link`, `share_sheet`) |
+| `feed_added` | a team app or family is connected | `kind` (`team_app`, `family`), `app` (`teamsnap`, `gamechanger`, …) |
+| `shared_link_view` | someone who can't edit opens a calendar (mostly relatives) | `tab` |
+
+Weekly use is GA4's own 7-day active users. Setup in Google Analytics: create a property and a
+Web data stream for `https://www.skcedule.com`; copy the Measurement ID; in the stream open
+Measurement Protocol API secrets → Create; then set both variables on the Railway service. Also
+recommended: Admin → Data retention → 2 months, leave Google signals off, mark `sign_up` as a key
+event, and register `role`, `method`, `kind` and `app` as event-scoped custom dimensions to split
+reports by them. Location reports stay empty by design.
 
 ## Claude / ChatGPT connection (off by default)
 
