@@ -259,8 +259,8 @@ export async function sendCalendarLinks(db, env, email, origin, nowMs) {
   }
   const many = cals.length > 1;
   const list = cals.map((c) => ({ name: c.name, url: `${origin}/c/${c.view_key}` }));
-  const how = 'These links are view-only. To edit, open the calendar, choose Unlock and enter its editing password. '
-    + 'A forgotten password is reset with the recovery code saved when the calendar was created.';
+  const how = 'These links are view-only. To edit, open the calendar and choose Unlock editing. '
+    + 'You can type the editing password, or choose Email me a sign-in link to get a one-time link at this address.';
   await send(env, {
     to: email,
     subject: many ? 'Your skcedule calendar links' : `Your skcedule calendar link: ${cals[0].name}`,
@@ -272,4 +272,56 @@ export async function sendCalendarLinks(db, env, email, origin, nowMs) {
       + list.map((c) => `<p><strong>${esc(c.name)}</strong><br><a href="${esc(c.url)}">${esc(c.url)}</a></p>`).join('')
       + `<p>${esc(how)}</p><p>If you didn’t ask for this, you can ignore it. Nothing has changed.</p>`,
   });
+}
+
+// ---- email sign-in links for editors ----
+// Anyone with the viewing link can ask, but the link only ever goes to the calendar's confirmed
+// address. The caller answers the same way whether or not an address is saved.
+
+export const SIGNIN_TTL_MS = 15 * 60 * 1000;
+
+export async function hasSignInEmail(db, cal) {
+  const row = await db.prepare("SELECT 1 AS ok FROM link_emails WHERE cal_id = ? AND status = 'active'").bind(cal.id).first();
+  return !!row;
+}
+
+export async function sendSignInLink(db, env, cal, origin, nowMs) {
+  const row = await db.prepare("SELECT email FROM link_emails WHERE cal_id = ? AND status = 'active'").bind(cal.id).first();
+  if (!row) return;
+  try {
+    await limitAction(db, `signin:${cal.id}`, 6, 3600000, nowMs);
+  } catch {
+    return;
+  }
+  const token = randomToken(32);
+  const tokenHash = await sha256Hex('signin:' + token);
+  await db.batch([
+    db.prepare('DELETE FROM signin_links WHERE expires_at <= ?').bind(nowMs),
+    db.prepare('INSERT INTO signin_links (token_hash, cal_id, email, expires_at) VALUES (?, ?, ?, ?)')
+      .bind(tokenHash, cal.id, row.email, nowMs + SIGNIN_TTL_MS),
+  ]);
+  // The token rides in the fragment, so it never reaches server logs or other sites.
+  const link = `${origin}/c/${cal.view_key}#signin=${token}`;
+  await send(env, {
+    to: row.email,
+    subject: `Sign in to edit ${cal.name}`,
+    idempotencyKey: `signin-${tokenHash.slice(0, 24)}`,
+    text: `Tap this link to edit the skcedule calendar "${cal.name}" on this device:\n${link}\n\n`
+      + 'It works once, for 15 minutes. If you didn\'t ask for it, ignore this email. Nothing has changed.',
+    html: `<p><a href="${esc(link)}">Sign in to edit ${esc(cal.name)}</a></p>`
+      + '<p>It works once, for 15 minutes, and unlocks editing on the device where you open it.</p>'
+      + '<p>If you didn’t ask for it, ignore this email. Nothing has changed.</p>',
+  });
+}
+
+// Uses a sign-in link. Returns true when it was valid; it can never be used again.
+export async function useSignInLink(db, cal, token, nowMs) {
+  if (typeof token !== 'string' || token.length < 32 || token.length > 64) return false;
+  const tokenHash = await sha256Hex('signin:' + token);
+  const row = await db.prepare('SELECT * FROM signin_links WHERE token_hash = ?').bind(tokenHash).first();
+  if (!row || row.cal_id !== cal.id) return false;
+  await db.prepare('DELETE FROM signin_links WHERE token_hash = ?').bind(tokenHash).run();
+  if (row.expires_at <= nowMs) return false;
+  const current = await db.prepare("SELECT email FROM link_emails WHERE cal_id = ? AND status = 'active'").bind(cal.id).first();
+  return !!current && current.email === row.email;
 }

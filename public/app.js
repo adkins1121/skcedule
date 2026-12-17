@@ -54,6 +54,7 @@ async function onRoute() {
       state.loadError = null;
       resetFilters();
       render();
+      await useSignInFromHash();
       await loadCalendar();
     } else {
       render();
@@ -323,7 +324,39 @@ function showUnlock(message) {
       <p class="form-error" role="alert" hidden></p>
       <button class="btn navy wide" type="submit">Unlock</button>
     </form>
+    ${emailSignInButton()}
     <button class="linklike" data-action="forgot">Forgot password?</button>`));
+}
+
+// Shown only when this calendar has a confirmed email address saved.
+function emailSignInButton() {
+  if (!state.data || !state.data.signInByEmail) return '';
+  return `<div class="or-email">
+      <p class="small muted">No password handy?</p>
+      <button class="btn outline wide" data-action="email-signin">Email me a sign-in link</button>
+    </div>`;
+}
+
+function showSignInSent() {
+  openDialog(sheet('Check your email', `
+    <p>A sign-in link is on its way to the email address saved for this calendar.</p>
+    <p>Open it on the device you want to edit on. It works once, for 15 minutes.</p>
+    <p class="small muted">Nothing there after a few minutes? Check your spam folder, or use the password instead.</p>
+    <button class="btn navy wide" data-action="close-dialog">Done</button>
+    <button class="linklike" data-action="unlock">Back to password</button>`));
+}
+
+// A sign-in link from email opens /c/<key>#signin=<token>. Use it once, then drop it from the address.
+async function useSignInFromHash() {
+  const m = /^#signin=([A-Za-z0-9_-]{32,64})$/.exec(location.hash);
+  if (!m) return;
+  history.replaceState({}, '', location.pathname);
+  try {
+    await api('POST', `${calApi()}/signin`, { token: m[1] });
+    toast('Editing unlocked');
+  } catch (err) {
+    toast(err.message);
+  }
 }
 
 function showRecover() {
@@ -340,6 +373,7 @@ function showRecover() {
       <p class="form-error" role="alert" hidden></p>
       <button class="btn navy wide" type="submit">Reset password</button>
     </form>
+    ${state.data && state.data.signInByEmail ? `<p class="small muted">Easier: <button class="linklike" data-action="email-signin">email me a sign-in link</button> instead, then change the password later if you like.</p>` : ''}
     <p class="small muted">Resetting signs out every device that was editing. Viewing links and calendar subscriptions keep working.</p>
     <p class="small muted">No code? Calendars created before recovery codes existed need one created in Manage → Password &amp; recovery while editing is unlocked.</p>
     <button class="linklike" data-action="unlock">Back to password</button>`));
@@ -665,6 +699,14 @@ const actions = {
 
   unlock: () => showUnlock(),
   forgot: () => showRecover(),
+  'email-signin': async () => {
+    try {
+      await api('POST', `${calApi()}/signin-link`, {});
+      showSignInSent();
+    } catch (err) {
+      dialogError(err.message);
+    }
+  },
   lock: () => run(() => api('POST', `${calApi()}/lock`, {}), { success: 'Editing locked on this device' }),
 
   share: () => showShare(),

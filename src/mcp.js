@@ -225,6 +225,7 @@ export function revokeEditStatements(db, calId) {
   return [
     db.prepare("DELETE FROM ai_connections WHERE cal_id = ? AND scope LIKE '%calendar.edit%'").bind(calId),
     db.prepare("DELETE FROM oauth_codes WHERE cal_id = ? AND scope LIKE '%calendar.edit%'").bind(calId),
+    db.prepare('DELETE FROM signin_links WHERE cal_id = ?').bind(calId),
   ];
 }
 

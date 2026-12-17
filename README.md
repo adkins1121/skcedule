@@ -21,7 +21,7 @@ npm run dev          # http://127.0.0.1:8787  (the local database sets itself up
 ## Check it
 
 ```sh
-npm test                                              # 80 server tests (node:test, in-memory SQLite)
+npm test                                              # 86 server tests (node:test, in-memory SQLite)
 BASE=http://127.0.0.1:8787 node scripts/e2e.mjs       # 20 browser journeys (23 with MCP=1 against a server started with MCP_ENABLED=1) (needs Playwright + npm run dev)
 BASE=http://127.0.0.1:8787 KEY=<calendar key> node scripts/a11y.mjs   # axe-core scan of 25 screens
 ```
@@ -52,10 +52,14 @@ on a domain verified with [Resend](https://resend.com)). Setting them turns on t
 
 - **Weekly email.** The server checks hourly and uses the Railway domain (or `PUBLIC_ORIGIN`) in email links.
 - **Email me my calendar links.** An editor saves one address when creating the calendar (optional
-  field) or later in Manage → "If you lose the link", and confirms it from their inbox. After that, typing the address into "Lost your link?" on the home page
+  field) or later in Manage → "If you lose the link or password", and confirms it from their inbox. After that, typing the address into "Lost your link?" on the home page
   emails the viewing link of every calendar it is saved on. Links only go to the saved inbox, the page
   answers the same way for known and unknown addresses, and requests are limited per address and per
   connection. Until the two variables are set, these screens stay hidden.
+- **Email me a sign-in link.** Once that address is confirmed, Unlock editing offers "Email me a sign-in
+  link". It goes only to the confirmed address, works once for 15 minutes, carries its token in the URL
+  fragment (so it never reaches server logs), and unlocks editing on the device where it is opened. Changing
+  the address or the password cancels links already sent. At most 6 are sent per calendar per hour.
 
 ## Claude / ChatGPT connection (off by default)
 
