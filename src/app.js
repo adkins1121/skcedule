@@ -22,6 +22,7 @@ import {
   linkEmailInfo, saveLinkEmail, removeLinkEmail, confirmLinkEmail, sendCalendarLinks,
   hasSignInEmail, sendSignInLink, useSignInLink,
 } from './mail.js';
+import { handleSocial, isSocialPath, socialProviders } from './social.js';
 
 import {
   mcpEnabled, isMcpPath, handleMcpRequest, describeAuthRequest, approveAuthRequest,
@@ -56,6 +57,9 @@ async function route(request, env, ctx) {
   }
 
   if (path.startsWith('/api/')) return api(request, env, url, method, ctx);
+
+  // "Continue with Google / Apple" for editors (off until a provider's keys are set).
+  if (isSocialPath(path)) return handleSocial(request, env, url, method, nowOf(env), clientIp(request));
 
   // Claude / ChatGPT connection (off unless MCP_ENABLED is set).
   if (isMcpPath(path)) {
@@ -313,6 +317,8 @@ async function api(request, env, url, method, ctx) {
       emailEnabled: mailEnabled(env),
       // Whether "Email me a sign-in link" can work here. Says only that an address is saved, never which.
       signInByEmail: mailEnabled(env) && await hasSignInEmail(db, cal),
+      // Google / Apple sign-in, offered on the same condition (they must match that saved address).
+      signInProviders: mailEnabled(env) && await hasSignInEmail(db, cal) ? socialProviders(env) : [],
       maxSources: MAX_SOURCES,
       // Claude / ChatGPT connections, for Manage. Only editors see them.
       assistants: editing && mcpEnabled(env) ? { address: `${url.origin}/mcp`, connections: await listConnections(db, cal.id, nowMs) } : undefined,

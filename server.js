@@ -4,6 +4,8 @@
 //   PORT                        port to listen on (Railway sets it)
 //   DATA_DIR                    folder for skedule.db; defaults to the mounted volume, else ./data
 //   RESEND_API_KEY, MAIL_FROM   optional: turn on the weekly email
+//   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, APPLE_CLIENT_ID, APPLE_TEAM_ID, APPLE_KEY_ID, APPLE_PRIVATE_KEY
+//                               optional: "Continue with Google / Apple" for editors (see src/social.js)
 //   PUBLIC_ORIGIN               optional: the site's own address, e.g. https://www.example.com. Other hosts
 //                               redirect to it, and email links use it (default: the Railway domain)
 import { createServer } from 'node:http';
@@ -33,6 +35,12 @@ const env = {
   RESEND_API_KEY: process.env.RESEND_API_KEY,
   MAIL_FROM: process.env.MAIL_FROM,
   MCP_ENABLED: process.env.MCP_ENABLED,
+  GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID,
+  GOOGLE_CLIENT_SECRET: process.env.GOOGLE_CLIENT_SECRET,
+  APPLE_CLIENT_ID: process.env.APPLE_CLIENT_ID,
+  APPLE_TEAM_ID: process.env.APPLE_TEAM_ID,
+  APPLE_KEY_ID: process.env.APPLE_KEY_ID,
+  APPLE_PRIVATE_KEY: process.env.APPLE_PRIVATE_KEY,
 };
 const ctx = { waitUntil: (p) => Promise.resolve(p).catch((err) => console.error('background task failed', err)) };
 

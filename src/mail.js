@@ -285,6 +285,19 @@ export async function hasSignInEmail(db, cal) {
   return !!row;
 }
 
+// A one-time token, handed to the page in the URL fragment and swapped for an editing session.
+// Email sign-in and Google / Apple sign-in both end here.
+export async function issueSignInToken(db, cal, email, nowMs, ttlMs = SIGNIN_TTL_MS) {
+  const token = randomToken(32);
+  const tokenHash = await sha256Hex('signin:' + token);
+  await db.batch([
+    db.prepare('DELETE FROM signin_links WHERE expires_at <= ?').bind(nowMs),
+    db.prepare('INSERT INTO signin_links (token_hash, cal_id, email, expires_at) VALUES (?, ?, ?, ?)')
+      .bind(tokenHash, cal.id, email, nowMs + ttlMs),
+  ]);
+  return { token, tokenHash };
+}
+
 export async function sendSignInLink(db, env, cal, origin, nowMs) {
   const row = await db.prepare("SELECT email FROM link_emails WHERE cal_id = ? AND status = 'active'").bind(cal.id).first();
   if (!row) return;
@@ -293,13 +306,7 @@ export async function sendSignInLink(db, env, cal, origin, nowMs) {
   } catch {
     return;
   }
-  const token = randomToken(32);
-  const tokenHash = await sha256Hex('signin:' + token);
-  await db.batch([
-    db.prepare('DELETE FROM signin_links WHERE expires_at <= ?').bind(nowMs),
-    db.prepare('INSERT INTO signin_links (token_hash, cal_id, email, expires_at) VALUES (?, ?, ?, ?)')
-      .bind(tokenHash, cal.id, row.email, nowMs + SIGNIN_TTL_MS),
-  ]);
+  const { token, tokenHash } = await issueSignInToken(db, cal, row.email, nowMs);
   // The token rides in the fragment, so it never reaches server logs or other sites.
   const link = `${origin}/c/${cal.view_key}#signin=${token}`;
   await send(env, {

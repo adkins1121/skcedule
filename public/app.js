@@ -331,11 +331,22 @@ function showUnlock(message) {
 // Shown only when this calendar has a confirmed email address saved.
 function emailSignInButton() {
   if (!state.data || !state.data.signInByEmail) return '';
+  const names = { google: 'Google', apple: 'Apple' };
+  const social = (state.data.signInProviders || []).map((p) => `
+      <a class="btn outline wide" href="/auth/${p}/start?key=${encodeURIComponent(state.route.key)}">Continue with ${names[p]}</a>`).join('');
   return `<div class="or-email">
       <p class="small muted">No password handy?</p>
-      <button class="btn outline wide" data-action="email-signin">Email me a sign-in link</button>
+      <div class="stack">${social}
+      <button class="btn outline wide" data-action="email-signin">Email me a sign-in link</button></div>
+      ${social ? `<p class="small muted">${(state.data.signInProviders || []).map((p) => names[p]).join(' and ')} works when it uses the email saved for this calendar.</p>` : ''}
     </div>`;
 }
+
+const SIGNIN_ERRORS = {
+  nomatch: 'That account’s email isn’t the one saved for this calendar. Try another account, or email yourself a sign-in link.',
+  cancelled: 'Sign-in was cancelled. Editing is still locked.',
+  failed: 'Sign-in didn’t work this time. Try again, or email yourself a sign-in link.',
+};
 
 function showSignInSent() {
   openDialog(sheet('Check your email', `
@@ -348,6 +359,12 @@ function showSignInSent() {
 
 // A sign-in link from email opens /c/<key>#signin=<token>. Use it once, then drop it from the address.
 async function useSignInFromHash() {
+  const err = /^#signin-error=(\w+)$/.exec(location.hash);
+  if (err) {
+    history.replaceState({}, '', location.pathname);
+    toast(SIGNIN_ERRORS[err[1]] || SIGNIN_ERRORS.failed);
+    return;
+  }
   const m = /^#signin=([A-Za-z0-9_-]{32,64})$/.exec(location.hash);
   if (!m) return;
   history.replaceState({}, '', location.pathname);

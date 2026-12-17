@@ -21,7 +21,7 @@ npm run dev          # http://127.0.0.1:8787  (the local database sets itself up
 ## Check it
 
 ```sh
-npm test                                              # 86 server tests (node:test, in-memory SQLite)
+npm test                                              # 91 server tests (node:test, in-memory SQLite)
 BASE=http://127.0.0.1:8787 node scripts/e2e.mjs       # 20 browser journeys (23 with MCP=1 against a server started with MCP_ENABLED=1) (needs Playwright + npm run dev)
 BASE=http://127.0.0.1:8787 KEY=<calendar key> node scripts/a11y.mjs   # axe-core scan of 25 screens
 ```
@@ -60,6 +60,26 @@ on a domain verified with [Resend](https://resend.com)). Setting them turns on t
   link". It goes only to the confirmed address, works once for 15 minutes, carries its token in the URL
   fragment (so it never reaches server logs), and unlocks editing on the device where it is opened. Changing
   the address or the password cancels links already sent. At most 6 are sent per calendar per hour.
+
+## Google and Apple sign-in for editors (off by default)
+
+Unlock editing can also offer "Continue with Google" and "Continue with Apple". These are not accounts:
+the provider only proves an email address, and editing unlocks when it is the calendar's confirmed
+address (Manage → "If you lose the link or password"). So it needs email turned on and an address
+confirmed, and Apple's "Hide My Email" addresses won't match. Viewers never sign in.
+
+- **Google:** in Google Cloud Console, create an OAuth client (Web application) with the redirect URI
+  `https://www.skcedule.com/auth/google/callback` and the `openid` and `email` scopes, then set
+  `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` on the service.
+- **Apple:** needs an Apple Developer account. Create a Services ID with Sign in with Apple, the domain
+  `www.skcedule.com` and return URL `https://www.skcedule.com/auth/apple/callback`, plus a Sign in with
+  Apple key. Set `APPLE_CLIENT_ID` (the Services ID), `APPLE_TEAM_ID`, `APPLE_KEY_ID` and
+  `APPLE_PRIVATE_KEY` (the .p8 file's contents; `\n` for line breaks is fine).
+
+Each provider appears only once its variables are set. The flow uses PKCE, a single-use state that
+expires in 10 minutes, and a nonce. The ID token comes straight from the provider's token endpoint, and
+its issuer, audience, expiry, nonce and `email_verified` are checked. A match hands the page a one-time
+token in the URL fragment, the same way email sign-in links do.
 
 ## Claude / ChatGPT connection (off by default)
 
