@@ -1,6 +1,5 @@
 // Page rendering. Every function returns an HTML string built from `state`.
 import { esc, typeOf, TYPES, addDays, weekdayOf, dayShort, dayLong, monthLong, ago, directionsUrl, store, isStandalone, canReadClipboard } from './ui.js';
-import { analyticsOff, browserOptOut } from './analytics.js';
 
 export const PAGE_SIZE = 30;
 
@@ -255,11 +254,11 @@ function viewUpcoming() {
   if (none) {
     body = d.editing
       ? `<div class="empty"><p class="empty-emoji" aria-hidden="true">🏟️</p><h3>No events yet</h3>
-          <p>Add the first game, or connect your team app (like TeamSnap) so its schedule, and every change to it, shows up here.</p>
-          <div class="stack"><button class="btn navy" data-action="add-event">Add an event</button>
+          <p>Add the first game, or connect a team calendar so its schedule appears here automatically.</p>
+          <div class="stack"><button class="btn navy" data-action="add-event">Add a game</button>
           <button class="btn outline" data-action="add-feed">Connect a team calendar</button>
           ${d.calendar.combined ? '' : '<button class="btn outline" data-action="add-family">Combine other families (for grandparents)</button>'}</div></div>`
-      : `<div class="empty"><p class="empty-emoji" aria-hidden="true">🏟️</p><h3>No games yet</h3><p>When the family adds them, they’ll show up here on their own. Keep this link and check back.</p></div>`;
+      : `<div class="empty"><p class="empty-emoji" aria-hidden="true">🏟️</p><h3>Nothing scheduled yet</h3><p>The organizer hasn’t added events. Check back soon.</p></div>`;
   } else if (!all.length) {
     body = `<div class="empty"><p class="empty-emoji" aria-hidden="true">🔍</p><h3>No events match</h3>
       <p>${f.range === 'today' ? 'Nothing is scheduled today for this selection.' : f.range === 'week' ? 'Nothing else is scheduled this week for this selection.' : f.range === 'date' ? `Nothing is scheduled on ${esc(dayLong(f.date))} for this selection.` : 'There are no upcoming events for this selection.'}</p>
@@ -557,7 +556,7 @@ function viewGuide() {
         ${d.calendar.combined ? box('removed', `I removed any separate subscriptions already included here${included.length ? ` (${esc(included.join(', '))})` : ''}, so events don’t show twice.`) : ''}
         ${box('alerts', 'I checked that alerts are turned on for this calendar in my calendar app.')}
         <p class="small muted">Saved on this device only.</p>`, !!(checks.subscribed && checks.alerts && (!d.calendar.combined || checks.removed)))}
-      ${guideStep(3, 'Add skcedule to your home screen', `
+      ${guideStep(3, 'Save skcedule to your home screen', `
         <p>Open the live schedule with one tap, like an app.</p>
         ${isStandalone() ? '<p class="small muted">You’re already using the saved app.</p>' : '<button class="btn outline" data-action="install">Show me how</button>'}`, !!checks.installed || isStandalone())}
     </ol>`;
@@ -587,12 +586,11 @@ export function viewCalendar() {
       <div class="top-row">
         <a class="brand" href="/" data-link aria-label="skcedule home">${SHIELD}${WORDMARK}</a>
         ${d.editing
-    ? '<button class="lock-btn on" data-action="lock"><span aria-hidden="true">✏️</span> Done editing</button>'
-    : '<button class="lock-btn quiet" data-action="unlock" aria-label="View only. Parents: unlock editing"><span aria-hidden="true">🔒</span> Parents: edit</button>'}
+    ? '<button class="lock-btn on" data-action="lock"><span aria-hidden="true">✏️</span> Editing · Lock</button>'
+    : '<button class="lock-btn quiet" data-action="unlock" aria-label="View only. Unlock editing"><span aria-hidden="true">🔒</span> Unlock</button>'}
       </div>
       <h1>${esc(d.calendar.name)}</h1>
       <p class="top-sub">Times shown in ${esc(state.zone.label)}</p>
-      ${d.editing ? '' : '<p class="top-sub">This page always has the latest schedule. Bookmark it, or tap Add to my calendar to see games in your phone’s calendar.</p>'}
       <div class="top-actions">
         <button class="btn gold" data-action="share">Share calendar</button>
         <button class="btn outline-light" data-action="subscribe">Add to my calendar</button>
@@ -609,9 +607,10 @@ export function viewCalendar() {
     </main>
     <footer class="foot">
       <button class="linklike" data-action="open-guide">Setup guide</button>
-      <button class="linklike" data-action="install">Add to home screen</button>
+      <button class="linklike" data-action="install">Save as app</button>
       <button class="linklike" data-action="reload">Refresh</button>
-      <a class="linklike" href="/privacy" data-link>Privacy</a>
+      <a href="/privacy">Privacy</a>
+      <a href="/terms">Terms</a>
       <p class="small">Events update here first. Calendar apps can take a few hours to catch up.</p>
     </footer>
     ${d.editing && (tab === 'upcoming' || tab === 'month') ? '<button class="fab" data-action="add-event"><span aria-hidden="true">＋</span> Add event</button>' : ''}`;
@@ -623,13 +622,13 @@ export function viewHome() {
     <header class="hero">
       <div class="hero-mark">${SHIELD}<p class="wordmark big">${MARK}</p></div>
       <h1>Every game.<br>One family calendar.</h1>
-      <p class="hero-sub">Put the kids’ games, practices and events in one place. Connect TeamSnap or another team app, and changes flow in on their own. Relatives open one link to see when and where to show up. No account, nothing to download.</p>
+      <p class="hero-sub">Put the kids’ games, practices and events in one place. Relatives open a link to see when and where to show up — no account, no app store.</p>
       <div class="stack">
         <a class="btn gold" href="/new" data-link>Create your family calendar</a>
-        <button class="btn outline-light" type="button" data-action="create-with-link" aria-describedby="link-how">Start from TeamSnap or a team app</button>
+        <button class="btn outline-light" type="button" data-action="create-with-link" aria-describedby="link-how">Create with Link</button>
         <a class="btn outline-light" href="/new?for=grandparents" data-link>Set up for grandparents</a>
       </div>
-      <p class="hero-how" id="link-how"><strong>Already have a team calendar?</strong> Go to your team’s calendar app, copy its calendar link, then come back and tap Start from TeamSnap or a team app.</p>
+      <p class="hero-how" id="link-how"><strong>Already have a team calendar?</strong> Go to your team’s calendar app, copy its iCal or sharing link, then come back and tap Create with Link.</p>
     </header>
     <main id="main" tabindex="-1">
       ${recent.length ? `<section class="panel"><h2>On this device</h2><ul class="recent">${recent.map((r) => `<li><a href="/c/${esc(r.key)}" data-link><span aria-hidden="true">🗓️</span> ${esc(r.name)}</a></li>`).join('')}</ul></section>` : ''}
@@ -667,13 +666,16 @@ export function viewHome() {
       <section class="panel how">
         <h2>How it works</h2>
         <ol class="plain">
-          <li><span aria-hidden="true">🏀</span><div><strong>Add games</strong>, or connect your team app. Time changes and cancellations update by themselves.</div></li>
-          <li><span aria-hidden="true">📣</span><div><strong>Share one link.</strong> It always shows the latest schedule, and nobody needs a password.</div></li>
+          <li><span aria-hidden="true">🏀</span><div><strong>Add games</strong> or connect a team’s calendar feed.</div></li>
+          <li><span aria-hidden="true">📣</span><div><strong>Share one view-only link.</strong> Viewers never need a password.</div></li>
           <li><span aria-hidden="true">👵</span><div><strong>Combine families</strong> so grandparents get one weekly plan.</div></li>
         </ol>
       </section>
     </main>
-    <footer class="foot"><a class="linklike" href="/privacy" data-link>Privacy</a></footer>`;
+    <footer class="foot legal-foot">
+      <a href="/privacy">Privacy</a>
+      <a href="/terms">Terms</a>
+    </footer>`;
 }
 
 export function timeZoneOptions(selected) {
@@ -869,7 +871,7 @@ export function viewConnect(info) {
           <button class="btn navy" type="submit">Allow</button>
           <button class="btn outline" type="button" data-action="connect-deny">Don’t allow</button>
         </div>
-        <p class="small muted">You can stop it any time: open the calendar’s Manage tab and remove it under “Claude and ChatGPT”.</p>
+        <p class="small muted">You can stop it any time: open the calendar’s Manage tab and remove it under “Claude and ChatGPT”. See the <a href="/privacy">privacy policy</a>.</p>
       </form>
     </main>`;
 }
@@ -879,46 +881,3 @@ export function viewLoading() {
 }
 
 export { TYPES };
-
-// Privacy: plain-language summary of what skcedule keeps and what it counts, with a switch
-// to stop counting visits on this device.
-export function viewPrivacy() {
-  const counting = state.config && state.config.analytics;
-  const browserSaysNo = browserOptOut();
-  const off = analyticsOff();
-  const toggle = !counting ? ''
-    : browserSaysNo ? '<p class="notice ok" role="status">Your browser asks sites not to track you, so skcedule doesn’t count your visits.</p>'
-      : off ? `<p class="notice ok" role="status">Visits on this device aren’t being counted.</p>
-        <button class="btn outline" data-action="analytics-on">Count my visits again</button>`
-        : '<button class="btn outline" data-action="analytics-off">Don’t count my visits on this device</button>';
-  return `
-    <header class="top slim">
-      <div class="top-row"><a class="brand" href="/" data-link aria-label="skcedule home">${SHIELD}${WORDMARK}</a></div>
-      <h1>Privacy</h1>
-      <p class="top-sub">The short version: your family’s schedule is only for the people you share the link with. We never sell it, and we never show ads.</p>
-    </header>
-    <main id="main" tabindex="-1">
-      <section class="panel">
-        <h2>What skcedule keeps</h2>
-        <ul class="bullets">
-          <li>Your calendar: its name, the children’s names you type, and the games, practices and events on it.</li>
-          <li>Team calendar links you connect (such as TeamSnap), so changes there show up here.</li>
-          <li>The editing password and recovery code, stored scrambled so nobody can read them back.</li>
-          <li>An email address, only if you choose to add one for the weekly email or to get your link back.</li>
-          <li>If you connect Claude or ChatGPT, a record of that connection. It reaches only the one calendar you approve, and you can remove it in Manage.</li>
-        </ul>
-        <p>Anyone with the viewing link can see the calendar, so share it only with people you trust. Your calendar data is stored on our hosting provider, Railway, and emails are sent through Resend.</p>
-      </section>
-      <section class="panel">
-        <h2>What we count</h2>
-        <p>To learn what’s working, skcedule counts a few things with Google Analytics: new calendars, links shared, team apps connected, visits to shared links, and how many people come back each week.</p>
-        <p>These counts go through skcedule first, which removes everything personal. Google never gets your calendar link, names, events, places, email address or internet address. No Google code runs on the page, there are no cookies for this, and nothing is used for ads. Your device keeps a random number so a return visit counts as the same person.</p>
-        ${toggle}
-      </section>
-      <section class="panel">
-        <h2>Questions</h2>
-        <p>If someone shared a calendar with you, ask them. They can change or remove events at any time.</p>
-        <a class="btn outline" href="/" data-link>Go to skcedule home</a>
-      </section>
-    </main>`;
-}

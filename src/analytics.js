@@ -16,7 +16,6 @@ const PAGES = {
   calendar: ['/calendar', 'Calendar'],
   email: ['/email', 'Email link'],
   connect: ['/connect', 'Connect an assistant'],
-  privacy: ['/privacy', 'Privacy'],
   missing: ['/not-found', 'Page not found'],
 };
 const TABS = ['upcoming', 'month', 'plan', 'manage', 'guide'];

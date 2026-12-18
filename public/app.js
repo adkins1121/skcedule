@@ -5,10 +5,10 @@ import {
   canReadClipboard, readClipboardLink, clipboardProblem,
 } from './ui.js';
 import {
-  state, PAGE_SIZE, viewHome, viewNew, viewCode, viewCalendar, viewEmailPage, viewProblem, viewLoading, viewConnect, viewPrivacy,
+  state, PAGE_SIZE, viewHome, viewNew, viewCode, viewCalendar, viewEmailPage, viewProblem, viewLoading, viewConnect,
   eventWhen, childList, timeZoneOptions, checklist, linkStatus,
 } from './views.js';
-import { track, startAnalytics, appOf, setAnalyticsOff } from './analytics.js';
+import { track, startAnalytics, appOf } from './analytics.js';
 
 let installPrompt = null;
 let subExtras = true;
@@ -33,7 +33,6 @@ function parseRoute() {
     }
     return { name: 'connect', request };
   }
-  if (path === '/privacy') return { name: 'privacy' };
   if (path === '/') return { name: 'home' };
   return { name: 'missing' };
 }
@@ -193,9 +192,6 @@ function render() {
   } else if (r.name === 'email') {
     html = viewEmailPage(emailInfo, emailDone);
     title = `${r.kind === 'links' ? 'Calendar link' : 'Weekly email'} · skcedule`;
-  } else if (r.name === 'privacy') {
-    html = viewPrivacy();
-    title = 'Privacy · skcedule';
   } else if (r.name === 'connect') {
     html = viewConnect(connectInfo);
     title = 'Connect an assistant · skcedule';
@@ -693,8 +689,6 @@ const actions = {
   lock: () => run(() => api('POST', `${calApi()}/lock`, {}), { success: 'Editing locked on this device' }),
 
   share: () => showShare(),
-  'analytics-off': () => { setAnalyticsOff(true); render(); toast('Visits on this device won’t be counted'); },
-  'analytics-on': () => { setAnalyticsOff(false); render(); toast('Thanks. Visits will be counted again'); },
   'copy-link': () => {
     copyText(`${location.origin}/c/${state.data.calendar.key}`, 'Viewing link copied');
     if (state.data.editing) markCheck('shared');
@@ -1156,10 +1150,7 @@ if ('serviceWorker' in navigator) {
 }
 
 initDialog();
-fetchConfig().then((c) => {
-  startAnalytics(c);
-  if (state.route.name === 'privacy') render();
-});
+fetchConfig().then(startAnalytics);
 onRoute();
 
 // Exposed for automated checks only.
