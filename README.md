@@ -21,12 +21,9 @@ npm run dev          # http://127.0.0.1:8787  (the local database sets itself up
 ## Check it
 
 ```sh
-npm test                                              # 80 server tests (node:test, in-memory SQLite)
 BASE=http://127.0.0.1:8787 node scripts/e2e.mjs       # 21 browser journeys (24 with MCP=1 against a server started with MCP_ENABLED=1) (needs Playwright + npm run dev)
 BASE=http://127.0.0.1:8787 KEY=<calendar key> node scripts/a11y.mjs   # axe-core scan of 27 screens
 npm test                                              # 84 server tests (node:test, in-memory SQLite)
-BASE=http://127.0.0.1:8787 node scripts/e2e.mjs       # 20 browser journeys (23 with MCP=1 against a server started with MCP_ENABLED=1) (needs Playwright + npm run dev)
-BASE=http://127.0.0.1:8787 KEY=<calendar key> node scripts/a11y.mjs   # axe-core scan of 25 screens
 ```
 
 ## Deploy to Railway
