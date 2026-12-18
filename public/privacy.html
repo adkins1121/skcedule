@@ -15,14 +15,14 @@
     <header class="top slim">
       <div class="top-row"><a class="brand" href="/" aria-label="skcedule home"><img src="/icons/icon.svg" alt="" width="30" height="34"><span class="wordmark"><span class="sr-only">skcedule</span><span aria-hidden="true">s<span class="kc">kc</span>edule</span></span></a></div>
       <h1>Privacy policy</h1>
-      <p class="top-sub">Last updated December 10, 2026</p>
+      <p class="top-sub">Last updated December 18, 2026</p>
     </header>
     <main id="main" class="legal" tabindex="-1">
       <section class="panel">
         <h2>The short version</h2>
         <ul class="bullets">
           <li>skcedule is a family sports and events calendar. It stores what you type into a calendar so the people you share it with can see it.</li>
-          <li>There are no accounts, no ads and no tracking. We don’t sell or rent anything you give us.</li>
+          <li>There are no accounts and no ads. We count visits in a way that never sends your calendar, names or link to anyone (see <a href="#counting">What we count</a>). We don’t sell or rent anything you give us.</li>
           <li><strong>Anyone who has a calendar’s viewing link can see that calendar.</strong> Share the link only with people you want to see it.</li>
           <li>To have a calendar or an email address removed, write to <a href="mailto:support@skcedule.com">support@skcedule.com</a>.</li>
         </ul>
@@ -49,8 +49,9 @@
         <ul class="bullets">
           <li><strong>One cookie,</strong> only after you unlock editing with the password. It keeps editing unlocked on that device for up to 30 days and is used for nothing else.</li>
           <li><strong>A short list on your device</strong> of calendars you opened there and setup steps you ticked off, so they are easy to find again. It stays on your device and is not sent to us.</li>
+          <li><strong>A random number</strong> that lets us count a return visit as the same visitor (see <a href="#counting">What we count</a>). It is not linked to any calendar, name or email address.</li>
         </ul>
-        <p>skcedule uses no advertising or analytics cookies and loads no trackers.</p>
+        <p>skcedule sets no advertising or analytics cookies and loads no tracking code from other companies.</p>
       </section>
       <section class="panel">
         <h2>Technical information</h2>
@@ -67,6 +68,16 @@
           <li>To keep the service secure and working.</li>
         </ul>
         <p>We don’t use your information for advertising, and we don’t build profiles of you or your family.</p>
+      </section>
+      <section class="panel" id="counting">
+        <h2>What we count</h2>
+        <p>To learn what’s working, skcedule counts a few things with Google Analytics: new calendars, links shared, team apps connected, visits to shared calendars, which tabs are used, and how many people come back each week. We also note whether a visitor is on a phone, tablet or computer.</p>
+        <p>These counts go to skcedule first, which keeps only those fixed labels. Google never receives your calendar’s link, its name, children’s names, events, places, notes, email addresses or your internet address. No Google code runs on our pages, and nothing is used for advertising. Google keeps these counts for 2 months.</p>
+        <p>We don’t count visits from browsers that send a “Do Not Track” or “Global Privacy Control” signal.</p>
+        <div id="counting-choice" hidden>
+          <p class="notice ok" role="status" id="counting-status"></p>
+          <button class="btn outline" type="button" id="counting-toggle" style="margin-top: 10px">Don’t count my visits on this device</button>
+        </div>
       </section>
       <section class="panel">
         <h2>Who can see a calendar</h2>
@@ -89,6 +100,7 @@
         <ul class="bullets">
           <li><strong>Railway</strong> hosts the website and its database, in the United States.</li>
           <li><strong>Resend</strong> delivers our emails, when email is switched on. It receives the address and the message.</li>
+          <li><strong>Google Analytics</strong> receives the usage counts described in <a href="#counting">What we count</a>, and nothing else.</li>
         </ul>
         <p>They handle information only to provide these services to us. We share nothing with anyone else, unless the law requires it.</p>
         <p>Some buttons open other services, such as Google Maps for directions or your own calendar app. Those services have their own policies.</p>
@@ -111,6 +123,7 @@
         <ul class="bullets">
           <li><strong>Remove a calendar:</strong> write to <a href="mailto:support@skcedule.com">support@skcedule.com</a> from the email saved on the calendar, or include the calendar’s link. We may ask you to show that you can edit it before we remove it.</li>
           <li><strong>See, correct or remove your information:</strong> most of it is on the calendar itself, where an editor can change it. For anything else, write to <a href="mailto:support@skcedule.com">support@skcedule.com</a>.</li>
+          <li><strong>Stop being counted:</strong> use the button under <a href="#counting">What we count</a>. It applies to the device and browser you use it on.</li>
           <li><strong>Stop emails:</strong> use the unsubscribe link in any weekly email, or remove the saved address in Manage.</li>
         </ul>
         <p>Depending on where you live, the law may give you further rights over your information. Write to us and we will help.</p>
@@ -131,5 +144,32 @@
       <a href="/terms">Terms</a>
     </footer>
   </div>
+  <script type="module">
+    // The "Don't count my visits" switch. Hidden when analytics is off or the browser already opts out.
+    import { analyticsOff, browserOptOut, setAnalyticsOff } from '/analytics.js';
+    const box = document.getElementById('counting-choice');
+    const status = document.getElementById('counting-status');
+    const toggle = document.getElementById('counting-toggle');
+    function show() {
+      if (browserOptOut()) {
+        status.textContent = 'Your browser asks sites not to track you, so skcedule doesn’t count your visits.';
+        toggle.hidden = true;
+      } else if (analyticsOff()) {
+        status.textContent = 'Visits from this device aren’t being counted.';
+        toggle.textContent = 'Count my visits again';
+        toggle.hidden = false;
+      } else {
+        status.textContent = 'Visits from this device are counted as described above.';
+        toggle.textContent = 'Don’t count my visits on this device';
+        toggle.hidden = false;
+      }
+    }
+    toggle.addEventListener('click', () => { setAnalyticsOff(!analyticsOff()); show(); });
+    fetch('/api/config').then((r) => r.json()).then((c) => {
+      if (!c.analytics) return;
+      show();
+      box.hidden = false;
+    }).catch(() => {});
+  </script>
 </body>
 </html>

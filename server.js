@@ -17,6 +17,7 @@ import { handleRequest } from './src/app.js';
 import { embeddedAssets } from './src/static.js';
 import { SqliteD1 } from './src/sqlite-d1.js';
 import { mailEnabled, runWeeklyEmail } from './src/mail.js';
+import { analyticsEnabled } from './src/analytics.js';
 import { isMediaPath, serveMedia } from './src/media.js';
 import { backupDue, offsiteConfig, runBackup } from './src/backup.js';
 
@@ -48,6 +49,8 @@ const env = {
   RESEND_API_KEY: process.env.RESEND_API_KEY,
   MAIL_FROM: process.env.MAIL_FROM,
   MCP_ENABLED: process.env.MCP_ENABLED,
+  GA_MEASUREMENT_ID: process.env.GA_MEASUREMENT_ID,
+  GA_API_SECRET: process.env.GA_API_SECRET,
 };
 const ctx = { waitUntil: (p) => Promise.resolve(p).catch((err) => console.error('background task failed', err)) };
 
@@ -140,7 +143,7 @@ const server = createServer(async (req, res) => {
 });
 
 server.listen(port, () => {
-  console.log(`skedule listening on port ${port}; database at ${join(dataDir, 'skedule.db')}; weekly email ${mailEnabled(env) ? 'on' : 'off'}`);
+  console.log(`skedule listening on port ${port}; database at ${join(dataDir, 'skedule.db')}; weekly email ${mailEnabled(env) ? 'on' : 'off'}; analytics ${analyticsEnabled(env) ? 'on' : 'off'}`);
 });
 
 // Weekly email: checked hourly, each calendar's plan is sent once (after Sunday 6 PM its time).
