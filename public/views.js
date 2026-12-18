@@ -448,6 +448,19 @@ function viewManage() {
 }
 
 // Optional owner email, so a lost viewing link can be sent again.
+// Example questions for Claude / ChatGPT, shown in Manage and on the approve screen.
+// The server's instructions (src/mcp.js) tell the assistant how to answer each one.
+const ASSISTANT_EXAMPLES = [
+  ['“What’s on this week?”'],
+  ['“Do any of the kids’ games or practices clash this week?”'],
+  ['“Write a short text for Grandma with this week’s games.”'],
+  ['“What’s on today and tomorrow, and where?”'],
+  ['“Add the games from this email.” Paste it, or attach the PDF or a photo of the flyer.', 'Needs “View and edit”.'],
+];
+function assistantExamples() {
+  return `<ul class="ask-list">${ASSISTANT_EXAMPLES.map(([ask, note]) => `<li>${esc(ask)}${note ? ` <span class="small muted">${esc(note)}</span>` : ''}</li>`).join('')}</ul>`;
+}
+
 // Claude / ChatGPT connections. Shown only when the server offers them.
 function assistantsPanel() {
   const a = state.data.assistants;
@@ -471,6 +484,8 @@ function assistantsPanel() {
           <button class="btn small outline" data-action="copy-assistant-address">Copy address</button></li>
         <li>When skcedule opens, choose this calendar and tap Allow.</li>
       </ol>
+      <h3>Things to ask</h3>
+      ${assistantExamples()}
       <p class="small muted">Changing the editing password disconnects assistants that can edit. Removing one here stops it straight away.</p>
     </section>`;
 }
@@ -848,6 +863,7 @@ export function viewConnect(info) {
           <li><span aria-hidden="true">✓</span><div><strong>Add, change and cancel events</strong>, but only if you choose “View and edit” below and enter the editing password.</div></li>
           <li><span aria-hidden="true">✕</span><div><strong>Not see</strong> your editing password, your email address or any other calendar.</div></li>
         </ul>
+        <details class="more"><summary>Things to ask ${app}</summary>${assistantExamples()}</details>
       </section>
       <form class="panel" data-form="connect-allow" novalidate>
         <h2>Which calendar?</h2>
