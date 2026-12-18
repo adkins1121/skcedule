@@ -16,9 +16,10 @@ import {
 import { loadCalendar, publicEvent } from './resolve.js';
 import { buildIcs } from './ics.js';
 import { buildPlan, planText, planSundays, nextPlanSunday } from './plan.js';
+import { analyticsEnabled, sendHit } from './analytics.js';
 import { localDate, addDays, weekdayOf } from './time.js';
 import {
-  mailEnabled, requestSubscription, tokenInfo, confirmSubscription, unsubscribe, normalizeEmail,
+  mailEnabled, supportEmail, requestSubscription, tokenInfo, confirmSubscription, unsubscribe, normalizeEmail,
   linkEmailInfo, saveLinkEmail, removeLinkEmail, confirmLinkEmail, sendCalendarLinks,
   hasSignInEmail, sendSignInLink, useSignInLink,
 } from './mail.js';
@@ -268,7 +269,17 @@ async function api(request, env, url, method, ctx) {
   }
 
   if (parts[0] === 'config' && parts.length === 1 && method === 'GET') {
-    return json({ emailEnabled: mailEnabled(env) });
+    return json({ emailEnabled: mailEnabled(env), supportEmail: supportEmail(env), analytics: analyticsEnabled(env) });
+  }
+
+  // Usage counts: checked against a fixed list in analytics.js, then passed on to Google Analytics.
+  if (parts[0] === 'hit' && parts.length === 1 && method === 'POST') {
+    if (!analyticsEnabled(env)) return new Response(null, { status: 204 });
+    await limitAction(db, `hit:${ip}`, 300, 600000, nowMs, 'Too many requests.');
+    const work = sendHit(env, body, url.origin, request.headers.get('user-agent') || '');
+    if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(work);
+    else await work;
+    return new Response(null, { status: 204 });
   }
 
   // The approve screen for a Claude / ChatGPT connection.

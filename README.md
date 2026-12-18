@@ -21,9 +21,9 @@ npm run dev          # http://127.0.0.1:8787  (the local database sets itself up
 ## Check it
 
 ```sh
-npm test                                              # 91 server tests (node:test, in-memory SQLite)
-BASE=http://127.0.0.1:8787 node scripts/e2e.mjs       # 20 browser journeys (23 with MCP=1 against a server started with MCP_ENABLED=1) (needs Playwright + npm run dev)
-BASE=http://127.0.0.1:8787 KEY=<calendar key> node scripts/a11y.mjs   # axe-core scan of 25 screens
+npm test                                              # 107 server tests (node:test, in-memory SQLite)
+BASE=http://127.0.0.1:8787 node scripts/e2e.mjs       # 21 browser journeys (24 with MCP=1 against a server started with MCP_ENABLED=1) (needs Playwright + npm run dev)
+BASE=http://127.0.0.1:8787 KEY=<calendar key> node scripts/a11y.mjs   # axe-core scan of 27 screens
 ```
 
 ## Deploy to Railway
@@ -80,6 +80,74 @@ Each provider appears only once its variables are set. The flow uses PKCE, a sin
 expires in 10 minutes, and a nonce. The ID token comes straight from the provider's token endpoint, and
 its issuer, audience, expiry, nonce and `email_verified` are checked. A match hands the page a one-time
 token in the URL fragment, the same way email sign-in links do.
+
+## Help page
+
+`/help` is a short questions-and-answers page in plain words, written for grandparents and other
+relatives as much as for parents. Its text lives in `public/faq.js`; each question has an id, so any
+screen can link straight to an answer (for example `/help#phone-calendar`). It is linked from the
+home page, the calendar header and footer, the "Add to my calendar" sheet, error pages and the
+weekly email.
+
+Set the `SUPPORT_EMAIL` service variable (for example `help@your-domain`) to add an "Email skcedule
+help" button to the page. Without it, the page tells people to ask the parent who shared the calendar.
+## Analytics (off by default)
+
+skcedule can count signups, links shared, team apps connected, visits to shared links and weekly use
+in Google Analytics 4. It is off until two service variables are set:
+
+- `GA_MEASUREMENT_ID`: the web stream's Measurement ID (`G-…`).
+- `GA_API_SECRET`: a Measurement Protocol API secret for that stream.
+
+**How it works.** No Google script runs in the browser and no cookies are set. The page posts a
+small event to `POST /api/hit`; `src/analytics.js` checks it against a fixed list of events and
+values and forwards what passes to GA4 with the Measurement Protocol. Pages are reported by type
+(`/calendar/month`), never by their real address, so viewing keys, calendar and children's names,
+event titles, places, email addresses and the visitor's IP never reach Google. A browser keeps a
+random ID in localStorage so return visits count as the same user. Browsers sending Global Privacy
+Control or Do Not Track are not counted, and anyone can turn counting off on `/privacy`.
+
+| Event | When | Values |
+| --- | --- | --- |
+| `page_view` | each page, and each calendar tab | `page`, `tab`, `role` (`viewer`/`editor`) |
+| `sign_up` | a calendar is created | `method` (`blank`, `team_link`, `family_link`), `audience` |
+| `share` | the viewing link is copied or sent | `method` (`copy_link`, `share_sheet`) |
+| `feed_added` | a team app or family is connected | `kind` (`team_app`, `family`), `app` (`teamsnap`, `gamechanger`, …) |
+| `shared_link_view` | someone who can't edit opens a calendar (mostly relatives) | `tab` |
+
+Weekly use is GA4's own 7-day active users. Setup in Google Analytics: create a property and a
+Web data stream for `https://www.skcedule.com`; copy the Measurement ID; in the stream open
+Measurement Protocol API secrets → Create; then set both variables on the Railway service. Also
+recommended: Admin → Data retention → 2 months, leave Google signals off, mark `sign_up` as a key
+event, and register `role`, `method`, `kind` and `app` as event-scoped custom dimensions to split
+reports by them. Location reports stay empty by design.
+## Database backups
+
+The Node server backs up its own database once a week (Railway's backup schedules need the Pro plan).
+Every hour it checks the newest copy; when that copy is a week old it writes a fresh one with SQLite's
+`VACUUM INTO`, a clean, complete database file, to `/data/backups/skedule-<date>.db`, and keeps the newest 4.
+The log shows `database backup {...}` or `database backup failed`.
+
+Copies on the volume do not survive losing the volume, so also send each copy off Railway. With these
+service variables set, every weekly copy is gzipped and uploaded to S3-compatible storage:
+
+| Variable | Example |
+| --- | --- |
+| `BACKUP_S3_ENDPOINT` | `https://<account id>.r2.cloudflarestorage.com` |
+| `BACKUP_S3_BUCKET` | `skcedule-backups` |
+| `BACKUP_S3_ACCESS_KEY_ID`, `BACKUP_S3_SECRET_ACCESS_KEY` | an R2 API token with Object Read & Write on that bucket only |
+| `BACKUP_S3_REGION` | optional, defaults to `auto` (right for R2) |
+
+Cloudflare R2 setup: R2 → Create bucket `skcedule-backups` (keep it private) → Manage R2 API tokens →
+Create token with *Object Read & Write* scoped to that bucket → copy the endpoint, key id and secret into the
+Railway service variables. To keep storage small, add a lifecycle rule on the bucket that deletes objects
+after 90 days. The database holds families' calendars and private team-feed links, so the bucket must stay private.
+
+To restore: put the copy you want at `/data/restore.db` and restart the service. At startup the server
+moves it into place as the database before opening it, and logs `database restored`. From your machine:
+`railway ssh --service skedule`, then `cp /data/backups/skedule-<date>.db /data/restore.db`, then restart the
+service in Railway. (For an off-site copy, download it from the bucket and `gunzip` it first.)
+To check a copy first on your own machine: `sqlite3 skedule-<date>.db "SELECT count(*) FROM calendars"`.
 
 ## Claude / ChatGPT connection (off by default)
 
@@ -163,6 +231,7 @@ The hourly job sends each calendar's plan once, after Sunday 6 PM in that calend
 | URL | Purpose |
 | --- | --- |
 | `/c/<key>` | View-only calendar page (the link people share) |
+| `/privacy`, `/terms` | Privacy policy and terms of use (`public/privacy.html`, `public/terms.html`; plain pages that work without JavaScript) |
 | `/new?with=link` | “Create with Link”: paste a team iCal link (or a skcedule viewing link) and create a calendar with it already connected |
 | `/feed/<key>.ics` | Subscription feed with 1-hour alarms and Sunday 6 PM weekly plans |
 | `/feed/plain/<key>.ics` | Subscription feed without alarms or plans |

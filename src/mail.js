@@ -13,6 +13,12 @@ export function mailEnabled(env) {
   return !!(env.RESEND_API_KEY && env.MAIL_FROM);
 }
 
+// The help inbox shown on the Help page (SUPPORT_EMAIL), or null when none is set or it doesn't look like an address.
+export function supportEmail(env) {
+  const v = String(env.SUPPORT_EMAIL || '').trim();
+  return /^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/.test(v) ? v : null;
+}
+
 function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
@@ -149,6 +155,7 @@ export async function runWeeklyEmail(env, nowMs, origin) {
     const data = await loadCalendar(db, env, cal, nowMs);
     const plan = buildPlan(sunday, cal.tz, data.families, data.events);
     const liveUrl = `${origin}/c/${cal.view_key}`;
+    const helpUrl = `${origin}/help`;
     for (const sub of subs) {
       const unsubscribeUrl = `${origin}/email/unsubscribe?t=${sub.unsub_token}`;
       let ok = false;
@@ -157,8 +164,8 @@ export async function runWeeklyEmail(env, nowMs, origin) {
           to: sub.email,
           subject: `${cal.name} — ${plan.title}`,
           idempotencyKey: `plan-${sub.id}-${sunday}`,
-          text: planText(plan, { liveUrl, calendarName: cal.name }) + `\n\nUnsubscribe: ${unsubscribeUrl}`,
-          html: planHtml(plan, { liveUrl, calendarName: cal.name, unsubscribeUrl }),
+          text: planText(plan, { liveUrl, calendarName: cal.name }) + `\n\nQuestions? Easy answers: ${helpUrl}\nUnsubscribe: ${unsubscribeUrl}`,
+          html: planHtml(plan, { liveUrl, calendarName: cal.name, unsubscribeUrl, helpUrl }),
           headers: { 'List-Unsubscribe': `<${unsubscribeUrl}>` },
         });
       } catch {
