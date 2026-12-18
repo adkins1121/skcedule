@@ -21,7 +21,7 @@ npm run dev          # http://127.0.0.1:8787  (the local database sets itself up
 ## Check it
 
 ```sh
-npm test                                              # 91 server tests (node:test, in-memory SQLite)
+npm test                                              # 96 server tests (node:test, in-memory SQLite)
 BASE=http://127.0.0.1:8787 node scripts/e2e.mjs       # 21 browser journeys (24 with MCP=1 against a server started with MCP_ENABLED=1) (needs Playwright + npm run dev)
 BASE=http://127.0.0.1:8787 KEY=<calendar key> node scripts/a11y.mjs   # axe-core scan of 27 screens
 ```
@@ -57,6 +57,16 @@ on a domain verified with [Resend](https://resend.com)). Setting them turns on t
   answers the same way for known and unknown addresses, and requests are limited per address and per
   connection. Until the two variables are set, these screens stay hidden.
 
+## Help page
+
+`/help` is a short questions-and-answers page in plain words, written for grandparents and other
+relatives as much as for parents. Its text lives in `public/faq.js`; each question has an id, so any
+screen can link straight to an answer (for example `/help#phone-calendar`). It is linked from the
+home page, the calendar header and footer, the "Add to my calendar" sheet, error pages and the
+weekly email.
+
+Set the `SUPPORT_EMAIL` service variable (for example `help@your-domain`) to add an "Email skcedule
+help" button to the page. Without it, the page tells people to ask the parent who shared the calendar.
 ## Analytics (off by default)
 
 skcedule can count signups, links shared, team apps connected, visits to shared links and weekly use

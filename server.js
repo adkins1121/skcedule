@@ -4,6 +4,7 @@
 //   PORT                        port to listen on (Railway sets it)
 //   DATA_DIR                    folder for skedule.db; defaults to the mounted volume, else ./data
 //   RESEND_API_KEY, MAIL_FROM   optional: turn on the weekly email
+//   SUPPORT_EMAIL               optional: help inbox shown on the Help page (/help)
 //   BACKUP_S3_ENDPOINT, BACKUP_S3_BUCKET, BACKUP_S3_ACCESS_KEY_ID, BACKUP_S3_SECRET_ACCESS_KEY
 //                               optional: also upload the weekly database backup to S3-compatible
 //                               storage such as Cloudflare R2 (BACKUP_S3_REGION defaults to auto)
@@ -48,6 +49,7 @@ const env = {
   ASSETS: embeddedAssets,
   RESEND_API_KEY: process.env.RESEND_API_KEY,
   MAIL_FROM: process.env.MAIL_FROM,
+  SUPPORT_EMAIL: process.env.SUPPORT_EMAIL,
   MCP_ENABLED: process.env.MCP_ENABLED,
   GA_MEASUREMENT_ID: process.env.GA_MEASUREMENT_ID,
   GA_API_SECRET: process.env.GA_API_SECRET,

@@ -1,4 +1,5 @@
 // Page rendering. Every function returns an HTML string built from `state`.
+import { faqSections, helpContact } from './faq.js';
 import { esc, typeOf, TYPES, addDays, weekdayOf, dayShort, dayLong, monthLong, ago, directionsUrl, store, isStandalone, canReadClipboard } from './ui.js';
 
 export const PAGE_SIZE = 30;
@@ -588,6 +589,24 @@ function viewGuide() {
 
 // ---------- pages ----------
 
+const HELP_LINE = '<p class="help-line"><a class="linklike" href="/help" data-link>Questions? Get help</a></p>';
+
+// /help: plain-language questions and answers. `back` is { href, label } for the way out.
+export function viewHelp({ back, supportEmail, open } = {}) {
+  const ctx = { supportEmail, open };
+  return `
+    <header class="top slim">
+      <div class="top-row"><a class="brand" href="/" data-link aria-label="skcedule home">${SHIELD}${WORDMARK}</a></div>
+      <h1>Questions and answers</h1>
+      <p class="top-sub">Tap a question to see the answer. Tap it again to close it.</p>
+    </header>
+    <main id="main" class="faq-main" tabindex="-1">
+      ${back ? `<a class="btn outline back-btn" href="${esc(back.href)}" data-link><span aria-hidden="true">←</span> ${esc(back.label)}</a>` : ''}
+      ${faqSections(ctx)}
+      ${helpContact(ctx)}
+    </main>`;
+}
+
 export function viewCalendar() {
   const d = state.data;
   const tabs = [['upcoming', 'Upcoming'], ['month', 'Month'], ['plan', 'Weekly plan']];
@@ -610,6 +629,7 @@ export function viewCalendar() {
         <button class="btn gold" data-action="share">Share calendar</button>
         <button class="btn outline-light" data-action="subscribe">Add to my calendar</button>
       </div>
+      <a class="top-help" href="/help" data-link><span class="top-help-q" aria-hidden="true">?</span><span class="top-help-t">Questions? Get help</span></a>
     </header>
     <main id="main" class="cal-main" tabindex="-1">
       <div class="tabs" role="tablist" aria-label="Calendar views">
@@ -621,6 +641,7 @@ export function viewCalendar() {
       </div>
     </main>
     <footer class="foot">
+      <a class="linklike" href="/help" data-link>Questions? Get help</a>
       <button class="linklike" data-action="open-guide">Setup guide</button>
       <button class="linklike" data-action="install">Save as app</button>
       <button class="linklike" data-action="reload">Refresh</button>
@@ -685,6 +706,11 @@ export function viewHome() {
           <li><span aria-hidden="true">📣</span><div><strong>Share one view-only link.</strong> Viewers never need a password.</div></li>
           <li><span aria-hidden="true">👵</span><div><strong>Combine families</strong> so grandparents get one weekly plan.</div></li>
         </ol>
+      </section>
+      <section class="panel">
+        <h2>Questions?</h2>
+        <p>Short answers about links, phone calendars, team apps and privacy.</p>
+        <a class="btn outline" href="/help" data-link>Read the easy answers</a>
       </section>
     </main>
     <footer class="foot legal-foot">
@@ -828,7 +854,7 @@ export function viewEmailPage(info, done) {
   return `
     <header class="top slim"><div class="top-row"><a class="brand" href="/" data-link aria-label="skcedule home">${SHIELD}${WORDMARK}</a></div>
       <h1>${kind === 'links' ? 'Calendar link' : 'Weekly email'}</h1></header>
-    <main id="main" tabindex="-1"><section class="panel">${body}</section></main>`;
+    <main id="main" tabindex="-1"><section class="panel">${body}</section>${HELP_LINE}</main>`;
 }
 
 export function viewProblem(title, message, retry) {
@@ -839,7 +865,7 @@ export function viewProblem(title, message, retry) {
       <p>${esc(message)}</p>
       <div class="stack">${retry ? '<button class="btn navy" data-action="reload">Try again</button>' : ''}
       <a class="btn outline" href="/" data-link>Go to skcedule home</a></div>
-    </section></main>`;
+    </section>${HELP_LINE}</main>`;
 }
 
 // The approve screen for a Claude / ChatGPT connection. `info` is null while the request is

@@ -5,7 +5,7 @@ import {
   canReadClipboard, readClipboardLink, clipboardProblem,
 } from './ui.js';
 import {
-  state, PAGE_SIZE, viewHome, viewNew, viewCode, viewCalendar, viewEmailPage, viewProblem, viewLoading, viewConnect,
+  state, PAGE_SIZE, viewHome, viewNew, viewCode, viewCalendar, viewEmailPage, viewProblem, viewLoading, viewConnect, viewHelp,
   eventWhen, childList, timeZoneOptions, checklist, linkStatus,
 } from './views.js';
 import { track, startAnalytics, appOf } from './analytics.js';
@@ -16,6 +16,7 @@ let emailInfo = null;
 let emailDone = null;
 let loadedAt = 0;
 let connectInfo = null;
+let cameFrom = null; // the in-app page that opened /help, for its Back button
 
 // ---------- routing ----------
 
@@ -33,11 +34,13 @@ function parseRoute() {
     }
     return { name: 'connect', request };
   }
+  if (path === '/help') return { name: 'help' };
   if (path === '/') return { name: 'home' };
   return { name: 'missing' };
 }
 
 function go(path) {
+  cameFrom = location.pathname + location.hash;
   history.pushState({}, '', path);
   onRoute();
 }
@@ -70,6 +73,11 @@ async function onRoute() {
       emailInfo = { error: err.message };
     }
     render();
+  } else if (state.route.name === 'help') {
+    render();
+    loadConfig();
+    openHelpItem();
+    return;
   } else if (state.route.name === 'connect') {
     connectInfo = null;
     render();
@@ -116,6 +124,30 @@ function resetFilters() {
 
 const calApi = () => `/api/c/${state.route.key}`;
 
+// Where the Help page's Back button goes: the page that opened it, else the last calendar.
+function helpBack() {
+  if (cameFrom && !cameFrom.startsWith('/help')) {
+    return { href: cameFrom, label: cameFrom.startsWith('/c/') ? 'Back to the calendar' : 'Back' };
+  }
+  const recent = store.get('recent', [])[0];
+  if (recent) return { href: `/c/${recent.key}`, label: `Open ${recent.name}` };
+  return { href: '/', label: 'Go to skcedule home' };
+}
+
+// /help#phone-calendar opens that answer and scrolls to it.
+function openHelpItem() {
+  const id = decodeURIComponent(location.hash.slice(1));
+  const item = id && document.getElementById(id);
+  if (!item || item.tagName !== 'DETAILS') {
+    window.scrollTo(0, 0);
+    $('#main')?.focus({ preventScroll: true });
+    return;
+  }
+  item.open = true;
+  item.querySelector('summary').focus({ preventScroll: true });
+  item.scrollIntoView({ block: 'start' });
+}
+
 // Server settings, fetched once. A failure leaves them unknown and tries again next time.
 let configRequest = null;
 function fetchConfig() {
@@ -131,6 +163,10 @@ async function loadConfig() {
   if (state.config) return;
   if (!(await fetchConfig())) return; // the form stays hidden; everything else on the page works
   const name = state.route.name;
+  if (name === 'help') {
+    if (state.config.supportEmail) render(); // adds the "Email skcedule help" button
+    return;
+  }
   if ((name !== 'home' && name !== 'new') || !state.config.emailEnabled || state.codeScreen || $('#dialog').open) return;
   // Re-render to show the email fields, keeping anything already typed and where the cursor is.
   const typed = new Map($$('#app input[id], #app select[id]').map((el) => [el.id, el.value]));
@@ -192,6 +228,13 @@ function render() {
   } else if (r.name === 'email') {
     html = viewEmailPage(emailInfo, emailDone);
     title = `${r.kind === 'links' ? 'Calendar link' : 'Weekly email'} · skcedule`;
+  } else if (r.name === 'help') {
+    // Re-rendering (e.g. when the support address arrives) keeps open answers open.
+    const open = $$('#app details.faq[open]').map((el) => el.id);
+    app.innerHTML = viewHelp({ back: helpBack(), supportEmail: state.config && state.config.supportEmail });
+    for (const id of open) document.getElementById(id).open = true;
+    document.title = 'Questions and answers · skcedule';
+    return;
   } else if (r.name === 'connect') {
     html = viewConnect(connectInfo);
     title = 'Connect an assistant · skcedule';
@@ -425,7 +468,8 @@ function showSubscribe() {
       <p class="small">A download is a <strong>snapshot</strong>: it will not update when the schedule changes. Subscribe instead if you can.</p>
       <a class="btn outline" href="${esc(L.download)}">Download one-time copy (.ics)</a>
     </details>
-    <p class="small muted">Calendar apps choose how often to check for changes — sometimes every few hours. For last-minute changes, open this page.</p>`,
+    <p class="small muted">Calendar apps choose how often to check for changes — sometimes every few hours. For last-minute changes, open this page.</p>
+    <p class="small"><a class="linklike" href="/help#phone-calendar" data-link>Step-by-step help</a></p>`,
   { footer: `<button class="btn outline wide" data-action="close-dialog">${backLabel()}</button>` }));
 }
 

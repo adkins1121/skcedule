@@ -19,7 +19,7 @@ import { buildPlan, planText, planSundays, nextPlanSunday } from './plan.js';
 import { analyticsEnabled, sendHit } from './analytics.js';
 import { localDate, addDays, weekdayOf } from './time.js';
 import {
-  mailEnabled, requestSubscription, tokenInfo, confirmSubscription, unsubscribe, normalizeEmail,
+  mailEnabled, supportEmail, requestSubscription, tokenInfo, confirmSubscription, unsubscribe, normalizeEmail,
   linkEmailInfo, saveLinkEmail, removeLinkEmail, confirmLinkEmail, sendCalendarLinks,
 } from './mail.js';
 
@@ -264,7 +264,7 @@ async function api(request, env, url, method, ctx) {
   }
 
   if (parts[0] === 'config' && parts.length === 1 && method === 'GET') {
-    return json({ emailEnabled: mailEnabled(env), analytics: analyticsEnabled(env) });
+    return json({ emailEnabled: mailEnabled(env), supportEmail: supportEmail(env), analytics: analyticsEnabled(env) });
   }
 
   // Usage counts: checked against a fixed list in analytics.js, then passed on to Google Analytics.
