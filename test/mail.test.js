@@ -101,6 +101,8 @@ test('MAIL-02: one recipient per message, once per week, idempotent, retried aft
     assert.match(m.subject, /Miller family — Weekly plan: Dec 14 – Dec 20/);
     assert.match(m.text, /4:30 PM – 5:30 PM 🏀 Game vs Tigers \(Ava\) — Lincoln Gym/);
     assert.match(m.text, /Unsubscribe: https:\/\/skedule\.test\/email\/unsubscribe\?t=/);
+    assert.match(m.text, /Times are [A-Z][a-z]+ Time\./);
+    assert.match(m.html, /Times are [A-Z][a-z]+ Time/);
     assert.match(m.html, /Directions/);
     assert.match(m.idempotencyKey, /^plan-sub_[a-z0-9]+-2026-12-13$/);
     assert.match(m.headers['List-Unsubscribe'], /unsubscribe/);

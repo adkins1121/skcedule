@@ -6,6 +6,16 @@ import { emojiFor, directionsUrl } from './util.js';
 export const PLAN_HOUR = '18:00';
 export const PLAN_WEEKS = 14;
 
+// "Eastern Time", for saying which zone the plan's clock times are in.
+export function zoneName(tz) {
+  try {
+    return new Intl.DateTimeFormat('en-US', { timeZone: tz, timeZoneName: 'longGeneric' }).formatToParts(new Date())
+      .find((p) => p.type === 'timeZoneName')?.value || tz;
+  } catch {
+    return tz;
+  }
+}
+
 export function planSendAt(sunday, tz) {
   return localToUtc(sunday, PLAN_HOUR, tz);
 }
@@ -81,6 +91,7 @@ export function buildPlan(sunday, tz, families, events) {
   for (const s of sections) s.days.sort((a, b) => a.date.localeCompare(b.date));
   return {
     sunday,
+    tz,
     sendAt: planSendAt(sunday, tz),
     weekStart,
     weekEnd,
@@ -92,6 +103,7 @@ export function buildPlan(sunday, tz, families, events) {
 export function planText(plan, { liveUrl, calendarName } = {}) {
   const out = [];
   out.push(`${calendarName ? calendarName + ' — ' : ''}${shortDate(plan.weekStart)} through ${shortDate(plan.weekEnd)}`);
+  if (plan.tz) out.push(`Times are ${zoneName(plan.tz)}.`);
   const single = plan.families.length === 1;
   for (const f of plan.families) {
     out.push('');
@@ -114,7 +126,7 @@ export function planText(plan, { liveUrl, calendarName } = {}) {
   }
   if (liveUrl) {
     out.push('');
-    out.push(`Check last-minute changes: ${liveUrl}`);
+    out.push(`Times can change after this email goes out. The latest schedule is always here: ${liveUrl}`);
   }
   return out.join('\n');
 }
@@ -128,7 +140,7 @@ export function planHtml(plan, { liveUrl, calendarName, unsubscribeUrl }) {
   parts.push(`<div style="font-family:Arial,Helvetica,sans-serif;max-width:560px;margin:0 auto;color:#12213f">`);
   parts.push(`<div style="background:#12213f;color:#f2c230;padding:16px 20px;font-size:22px;font-weight:800;color:#ffffff">s<span style="color:#f5b921">kc</span>edule</div>`);
   parts.push(`<div style="padding:20px"><h1 style="font-size:20px;margin:0 0 4px">${esc(calendarName)}</h1>`);
-  parts.push(`<p style="margin:0 0 16px;color:#44506a">${esc(plan.title)}</p>`);
+  parts.push(`<p style="margin:0 0 16px;color:#44506a">${esc(plan.title)}${plan.tz ? ` · Times are ${esc(zoneName(plan.tz))}` : ''}</p>`);
   for (const f of plan.families) {
     if (plan.families.length > 1) {
       parts.push(`<h2 style="font-size:15px;letter-spacing:.06em;text-transform:uppercase;border-bottom:3px solid #f2c230;padding-bottom:4px;margin:20px 0 8px">${esc(f.name)}</h2>`);
@@ -148,7 +160,7 @@ export function planHtml(plan, { liveUrl, calendarName, unsubscribeUrl }) {
       }
     }
   }
-  if (liveUrl) parts.push(`<p style="margin-top:24px"><a href="${esc(liveUrl)}" style="color:#1d4ed8">Open the live calendar</a> for last-minute changes.</p>`);
+  if (liveUrl) parts.push(`<p style="margin-top:24px">Times can change after this email goes out. The live calendar always has the latest: <a href="${esc(liveUrl)}" style="color:#1d4ed8">Open the live calendar</a></p>`);
   if (unsubscribeUrl) parts.push(`<p style="margin-top:24px;font-size:12px;color:#6b7280">You asked for this weekly email. <a href="${esc(unsubscribeUrl)}" style="color:#6b7280">Unsubscribe</a></p>`);
   parts.push(`</div></div>`);
   return parts.join('');

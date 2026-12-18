@@ -349,7 +349,7 @@ function showShare() {
   const d = state.data;
   const link = `${location.origin}/c/${d.calendar.key}`;
   openDialog(sheet('Share calendar', `
-    <p>Send this <strong>view-only</strong> link. Anyone who has it can see the events — it can’t be used to edit.</p>
+    <p>Send this link to grandparents and relatives. It always shows the latest schedule, so they only need it once. They can look, but they can’t change anything.</p>
     <label for="share-link">Viewing link</label>
     <input id="share-link" type="text" readonly value="${esc(link)}" data-select>
     <div class="stack">
@@ -381,7 +381,8 @@ function showSubscribe() {
   const others = d.families.filter((f) => f.id !== 'self').map((f) => f.name);
   const checks = checklist(d.calendar.key);
   openDialog(sheet('Add to my calendar', `
-    <p>Subscribe once and new games, changes and cancellations appear in your own calendar app.</p>
+    <p>Want the games in the calendar on your phone or computer? Pick the one you use below. You only do this once, and changes come through by themselves.</p>
+    <p class="small muted">Don’t use a calendar app? You don’t need one. Just keep the link you were sent.</p>
     <label class="check boxed"><input type="checkbox" data-change="sub-extras" ${subExtras ? 'checked' : ''}>
       <span><strong>Include reminders and the weekly plan</strong><br><span class="muted">An alert 1 hour before each event, and the plan every Sunday at 6 PM (${esc(state.zone.label)}).</span></span></label>
     <h3>Choose your calendar app</h3>
@@ -421,8 +422,8 @@ function showInstall() {
       <li>Scroll down and tap <strong>Add to Home Screen</strong>.</li>
       <li>Tap <strong>Add</strong>. The skcedule icon opens straight to this calendar.</li></ol>`;
   } else if (installPrompt) {
-    body = `<p>Install skcedule so this calendar opens with one tap.</p>
-      <button class="btn navy" data-action="install-now">Install skcedule</button>`;
+    body = `<p>Add skcedule to your home screen so this calendar opens with one tap.</p>
+      <button class="btn navy" data-action="install-now">Add to home screen</button>`;
   } else {
     body = `<ol class="how-list">
       <li>Open your browser’s menu (<span class="kbd" aria-hidden="true">⋮</span> or <span class="kbd" aria-hidden="true">⋯</span>).</li>
@@ -431,7 +432,7 @@ function showInstall() {
       <p class="small muted">On a computer, look for an install icon at the right end of the address bar.</p>`;
   }
   const checks = checklist(state.data.calendar.key);
-  openDialog(sheet('Save as app', `
+  openDialog(sheet('Add to home screen', `
     ${body}
     <p class="small muted">The saved app opens this calendar’s view-only link. It needs an internet connection to show the latest schedule.</p>
     ${isStandalone() ? '' : `<label class="check"><input type="checkbox" data-change="check" data-value="installed" ${checks.installed ? 'checked' : ''}> <span>I added skcedule to my home screen.</span></label>`}`,
@@ -441,7 +442,7 @@ function showInstall() {
 function showFeedForm(source) {
   const kids = childList();
   openDialog(sheet(source ? 'Edit team calendar' : 'Connect a team calendar', `
-    <p>${source ? 'Rename it, change the child, or paste a replacement link.' : 'Paste the iCal or “subscribe” link from the team’s app (TeamSnap, GameChanger, a school calendar…). Its events appear here and stay up to date.'}</p>
+    <p>${source ? 'Rename it, change the child, or paste a replacement link.' : 'Paste the calendar link from your team app (TeamSnap, GameChanger, a school calendar). You only do this once. When the coach changes a time or cancels a game there, it changes here too.'}</p>
     <form data-form="feed" novalidate>
       <input type="hidden" name="id" value="${esc(source?.id || '')}">
       <label for="fd-name">Name</label>
@@ -610,7 +611,7 @@ async function checkLink() {
       setLinkStatus('ok', `Found the skcedule calendar “${found.name}”. Your new calendar will include its events.`);
     } else {
       const n = found.events;
-      setLinkStatus('ok', `Found ${found.name ? `“${found.name}”` : 'the calendar'} — ${n} event${n === 1 ? '' : 's'}. ${n ? 'They’ll be on your new calendar.' : 'New events will appear as the team adds them.'}`);
+      setLinkStatus('ok', `Found ${found.name ? `“${found.name}”` : 'the calendar'} with ${n} event${n === 1 ? '' : 's'}. ${n ? 'Changes made in the team app will keep showing up here on their own.' : 'New events will appear as the team adds them.'}`);
       const name = $('#cl-name');
       if (name && !name.value.trim() && found.name) name.value = found.name;
     }
@@ -670,7 +671,7 @@ const actions = {
   'copy-link': () => { copyText(`${location.origin}/c/${state.data.calendar.key}`, 'Viewing link copied'); if (state.data.editing) markCheck('shared'); },
   'native-share': async () => {
     try {
-      await navigator.share({ title: state.data.calendar.name, text: `${state.data.calendar.name} — games and events`, url: `${location.origin}/c/${state.data.calendar.key}` });
+      await navigator.share({ title: state.data.calendar.name, text: `${state.data.calendar.name}’s games and practices. Tap to see when and where. This link always shows the latest schedule, so save it and keep using it.`, url: `${location.origin}/c/${state.data.calendar.key}` });
       if (state.data.editing) markCheck('shared');
     } catch { /* dismissed */ }
   },
@@ -682,7 +683,7 @@ const actions = {
     installPrompt.prompt();
     const choice = await installPrompt.userChoice.catch(() => null);
     installPrompt = null;
-    if (choice && choice.outcome === 'accepted') { markCheck('installed'); toast('skcedule was installed'); }
+    if (choice && choice.outcome === 'accepted') { markCheck('installed'); toast('Added to your home screen'); }
     closeDialog();
     render();
   },
@@ -907,7 +908,7 @@ const forms = {
       await loadCalendar();
       showCode(res.recoveryCode, 'Calendar created — save your recovery code', '', emailNote(res));
       const c = res.connected;
-      if (c) toast(c.kind === 'family' ? `Connected to ${c.name}` : `Connected — ${c.imported} event${c.imported === 1 ? '' : 's'} found`);
+      if (c) toast(c.kind === 'family' ? `Connected to ${c.name}` : `Connected. ${c.imported} event${c.imported === 1 ? '' : 's'} added, and changes in the team app will show up here automatically.`);
     } catch (err) {
       if (document.contains(btn)) btn.textContent = 'Create calendar';
       dialogError(err.message);
@@ -965,7 +966,7 @@ const forms = {
       () => (f.id
         ? api('PUT', `${calApi()}/sources/${f.id}`, { name: f.name, child: f.child, url: f.url || undefined })
         : api('POST', `${calApi()}/sources`, { kind: 'ical', name: f.name, child: f.child, url: f.url })),
-      { success: (r) => (r.imported !== undefined ? `Connected — ${r.imported} event${r.imported === 1 ? '' : 's'} found` : 'Saved') },
+      { success: (r) => (r.imported !== undefined ? `Connected. ${r.imported} event${r.imported === 1 ? '' : 's'} added, and changes in the team app will show up here automatically.` : 'Saved') },
     );
     if (res) closeDialog();
     else if (document.contains(btn)) { btn.disabled = false; btn.textContent = f.id ? 'Save' : 'Connect calendar'; }
