@@ -412,6 +412,21 @@ try {
     step('assistant connection: invalid request is explained; Don’t allow sends a refusal back');
   }
 
+  // ---- privacy policy and terms: plain pages, linked from the home page ----
+  const reader = await newPhone();
+  await reader.page.goto(BASE + '/');
+  await reader.page.getByRole('link', { name: 'Privacy' }).click();
+  await reader.page.getByRole('heading', { name: 'Privacy policy', level: 1 }).waitFor();
+  assert.equal(new URL(reader.page.url()).pathname, '/privacy');
+  await reader.page.getByRole('link', { name: 'support@skcedule.com' }).first().waitFor();
+  await shot(reader.page, '27-privacy');
+  await reader.page.getByRole('link', { name: 'Terms', exact: true }).click();
+  await reader.page.getByRole('heading', { name: 'Terms of use', level: 1 }).waitFor();
+  await shot(reader.page, '28-terms');
+  await reader.page.getByRole('link', { name: 'skcedule home', exact: true }).last().click();
+  await reader.page.getByRole('button', { name: 'Create with Link' }).waitFor();
+  step('privacy policy and terms open from the home page and link back');
+
   // ---- desktop layout sanity ----
   const desk = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   const dp = await desk.newPage();
