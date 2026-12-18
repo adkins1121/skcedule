@@ -5,9 +5,10 @@ import {
   canReadClipboard, readClipboardLink, clipboardProblem,
 } from './ui.js';
 import {
-  state, PAGE_SIZE, viewHome, viewNew, viewCode, viewCalendar, viewEmailPage, viewProblem, viewLoading, viewConnect,
+  state, PAGE_SIZE, viewHome, viewNew, viewCode, viewCalendar, viewEmailPage, viewProblem, viewLoading, viewConnect, viewHelp,
   eventWhen, childList, timeZoneOptions, checklist, linkStatus,
 } from './views.js';
+import { track, startAnalytics, appOf } from './analytics.js';
 
 let installPrompt = null;
 let subExtras = true;
@@ -15,6 +16,7 @@ let emailInfo = null;
 let emailDone = null;
 let loadedAt = 0;
 let connectInfo = null;
+let cameFrom = null; // the in-app page that opened /help, for its Back button
 
 // ---------- routing ----------
 
@@ -32,11 +34,13 @@ function parseRoute() {
     }
     return { name: 'connect', request };
   }
+  if (path === '/help') return { name: 'help' };
   if (path === '/') return { name: 'home' };
   return { name: 'missing' };
 }
 
 function go(path) {
+  cameFrom = location.pathname + location.hash;
   history.pushState({}, '', path);
   onRoute();
 }
@@ -56,6 +60,7 @@ async function onRoute() {
       render();
       await useSignInFromHash();
       await loadCalendar();
+      trackCalendarOpen();
     } else {
       render();
     }
@@ -69,6 +74,11 @@ async function onRoute() {
       emailInfo = { error: err.message };
     }
     render();
+  } else if (state.route.name === 'help') {
+    render();
+    loadConfig();
+    openHelpItem();
+    return;
   } else if (state.route.name === 'connect') {
     connectInfo = null;
     render();
@@ -88,6 +98,17 @@ async function onRoute() {
   }
   window.scrollTo(0, 0);
   $('#main')?.focus({ preventScroll: true });
+  const r = state.route;
+  if (r.name !== 'cal') track('page_view', { page: r.name === 'new' && r.withLink ? 'new_link' : r.name });
+}
+
+// Analytics: one calendar page view per visit, and a "shared link" visit when the person can't
+// edit (a relative who opened the viewing link). Only the tab and role are sent, never the link.
+function trackCalendarOpen() {
+  if (!state.data) return;
+  const role = state.data.editing ? 'editor' : 'viewer';
+  track('page_view', { page: 'calendar', tab: state.tab, role });
+  if (role === 'viewer') track('shared_link_view', { tab: state.tab });
 }
 
 function resetFilters() {
@@ -104,15 +125,49 @@ function resetFilters() {
 
 const calApi = () => `/api/c/${state.route.key}`;
 
+// Where the Help page's Back button goes: the page that opened it, else the last calendar.
+function helpBack() {
+  if (cameFrom && !cameFrom.startsWith('/help')) {
+    return { href: cameFrom, label: cameFrom.startsWith('/c/') ? 'Back to the calendar' : 'Back' };
+  }
+  const recent = store.get('recent', [])[0];
+  if (recent) return { href: `/c/${recent.key}`, label: `Open ${recent.name}` };
+  return { href: '/', label: 'Go to skcedule home' };
+}
+
+// /help#phone-calendar opens that answer and scrolls to it.
+function openHelpItem() {
+  const id = decodeURIComponent(location.hash.slice(1));
+  const item = id && document.getElementById(id);
+  if (!item || item.tagName !== 'DETAILS') {
+    window.scrollTo(0, 0);
+    $('#main')?.focus({ preventScroll: true });
+    return;
+  }
+  item.open = true;
+  item.querySelector('summary').focus({ preventScroll: true });
+  item.scrollIntoView({ block: 'start' });
+}
+
+// Server settings, fetched once. A failure leaves them unknown and tries again next time.
+let configRequest = null;
+function fetchConfig() {
+  configRequest ||= api('GET', '/api/config').then((c) => (state.config = c)).catch(() => {
+    configRequest = null;
+    return null;
+  });
+  return configRequest;
+}
+
 // The home page offers “Lost your link?” only when the server can send email.
 async function loadConfig() {
   if (state.config) return;
-  try {
-    state.config = await api('GET', '/api/config');
-  } catch {
-    return; // the form stays hidden; everything else on the page works
-  }
+  if (!(await fetchConfig())) return; // the form stays hidden; everything else on the page works
   const name = state.route.name;
+  if (name === 'help') {
+    if (state.config.supportEmail) render(); // adds the "Email skcedule help" button
+    return;
+  }
   if ((name !== 'home' && name !== 'new') || !state.config.emailEnabled || state.codeScreen || $('#dialog').open) return;
   // Re-render to show the email fields, keeping anything already typed and where the cursor is.
   const typed = new Map($$('#app input[id], #app select[id]').map((el) => [el.id, el.value]));
@@ -174,6 +229,13 @@ function render() {
   } else if (r.name === 'email') {
     html = viewEmailPage(emailInfo, emailDone);
     title = `${r.kind === 'links' ? 'Calendar link' : 'Weekly email'} · skcedule`;
+  } else if (r.name === 'help') {
+    // Re-rendering (e.g. when the support address arrives) keeps open answers open.
+    const open = $$('#app details.faq[open]').map((el) => el.id);
+    app.innerHTML = viewHelp({ back: helpBack(), supportEmail: state.config && state.config.supportEmail });
+    for (const id of open) document.getElementById(id).open = true;
+    document.title = 'Questions and answers · skcedule';
+    return;
   } else if (r.name === 'connect') {
     html = viewConnect(connectInfo);
     title = 'Connect an assistant · skcedule';
@@ -200,9 +262,11 @@ function render() {
 }
 
 function setTab(tab) {
+  const changed = tab !== state.tab;
   state.tab = tab;
   history.replaceState({}, '', location.pathname + (tab === 'upcoming' ? '' : '#' + tab));
   render();
+  if (changed && state.data) track('page_view', { page: 'calendar', tab, role: state.data.editing ? 'editor' : 'viewer' });
 }
 
 // ---------- dialogs ----------
@@ -438,7 +502,8 @@ function showSubscribe() {
       <p class="small">A download is a <strong>snapshot</strong>: it will not update when the schedule changes. Subscribe instead if you can.</p>
       <a class="btn outline" href="${esc(L.download)}">Download one-time copy (.ics)</a>
     </details>
-    <p class="small muted">Calendar apps choose how often to check for changes — sometimes every few hours. For last-minute changes, open this page.</p>`,
+    <p class="small muted">Calendar apps choose how often to check for changes — sometimes every few hours. For last-minute changes, open this page.</p>
+    <p class="small"><a class="linklike" href="/help#phone-calendar" data-link>Step-by-step help</a></p>`,
   { footer: `<button class="btn outline wide" data-action="close-dialog">${backLabel()}</button>` }));
 }
 
@@ -710,11 +775,16 @@ const actions = {
   lock: () => run(() => api('POST', `${calApi()}/lock`, {}), { success: 'Editing locked on this device' }),
 
   share: () => showShare(),
-  'copy-link': () => { copyText(`${location.origin}/c/${state.data.calendar.key}`, 'Viewing link copied'); if (state.data.editing) markCheck('shared'); },
+  'copy-link': () => {
+    copyText(`${location.origin}/c/${state.data.calendar.key}`, 'Viewing link copied');
+    if (state.data.editing) markCheck('shared');
+    track('share', { method: 'copy_link', content_type: 'viewing_link' });
+  },
   'native-share': async () => {
     try {
       await navigator.share({ title: state.data.calendar.name, text: `${state.data.calendar.name}’s games and practices. Tap to see when and where. This link always shows the latest schedule, so save it and keep using it.`, url: `${location.origin}/c/${state.data.calendar.key}` });
       if (state.data.editing) markCheck('shared');
+      track('share', { method: 'share_sheet', content_type: 'viewing_link' });
     } catch { /* dismissed */ }
   },
   subscribe: () => showSubscribe(),
@@ -907,6 +977,7 @@ const forms = {
     try {
       const res = await api('POST', '/api/calendars', { name: f.name, kids: f.kids || '', tz: f.tz, password: f.password, email: f.email || undefined });
       const grandparents = state.route.grandparents;
+      track('sign_up', { method: 'blank', audience: grandparents ? 'grandparents' : 'family' });
       history.replaceState({}, '', `/c/${res.key}`);
       state.route = { name: 'cal', key: res.key };
       resetFilters();
@@ -941,6 +1012,9 @@ const forms = {
     btn.textContent = 'Checking the link…';
     try {
       const res = await api('POST', '/api/calendars', { name: f.name, kids: '', tz: f.tz, password: f.password, link: f.link, email: f.email || undefined });
+      const joined = res.connected && res.connected.kind === 'family';
+      track('sign_up', { method: joined ? 'family_link' : 'team_link', audience: 'family' });
+      if (res.connected) track('feed_added', joined ? { kind: 'family' } : { kind: 'team_app', app: appOf(f.link) });
       history.replaceState({}, '', `/c/${res.key}`);
       state.route = { name: 'cal', key: res.key };
       state.link = { value: '', status: null };
@@ -1010,6 +1084,7 @@ const forms = {
         : api('POST', `${calApi()}/sources`, { kind: 'ical', name: f.name, child: f.child, url: f.url })),
       { success: (r) => (r.imported !== undefined ? `Connected. ${r.imported} event${r.imported === 1 ? '' : 's'} added, and changes in the team app will show up here automatically.` : 'Saved') },
     );
+    if (res && !f.id) track('feed_added', { kind: 'team_app', app: appOf(f.url) });
     if (res) closeDialog();
     else if (document.contains(btn)) { btn.disabled = false; btn.textContent = f.id ? 'Save' : 'Connect calendar'; }
   },
@@ -1022,6 +1097,7 @@ const forms = {
         : api('POST', `${calApi()}/sources`, { kind: 'family', link: f.link, name: f.name })),
       { success: f.id ? 'Saved' : 'Family added' },
     );
+    if (res && !f.id) track('feed_added', { kind: 'family' });
     if (res) closeDialog();
   },
 
@@ -1160,6 +1236,7 @@ if ('serviceWorker' in navigator) {
 }
 
 initDialog();
+fetchConfig().then(startAnalytics);
 onRoute();
 
 // Exposed for automated checks only.
