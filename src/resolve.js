@@ -74,7 +74,9 @@ function importedEvent(row, source, hubTz, family) {
   };
 }
 
-function feedHealth(source, count, editing) {
+const STALE_MS = 24 * 60 * 60 * 1000; // viewers get a quiet "last updated" line after this long
+
+function feedHealth(source, count, editing, nowMs, health) {
   const h = {
     id: source.id,
     kind: 'ical',
@@ -85,9 +87,12 @@ function feedHealth(source, count, editing) {
     lastAttemptAt: source.last_attempt_at,
     error: source.last_error || '',
     savedEvents: count,
+    stale: !!(source.last_ok_at && nowMs - source.last_ok_at > STALE_MS),
   };
   if (editing) {
     try { h.host = new URL(source.url).hostname; } catch { h.host = ''; }
+    // 'dead' means the link itself needs replacing; 'flaky' means the team app is having trouble.
+    h.failKind = source.last_error && health ? health.fail_kind || '' : '';
   }
   return h;
 }
@@ -148,7 +153,9 @@ export async function loadCalendar(db, env, cal, nowMs, { editing = false, refre
     for (const row of importedBySource.get(src.id) || []) events.push(importedEvent(row, src, cal.tz, selfFamily));
   }
 
-  const sources = ownFeeds.map((s) => feedHealth(s, (importedBySource.get(s.id) || []).length, editing));
+  const healthRows = editing ? await inQuery(db, 'SELECT * FROM source_health WHERE source_id IN', ownFeeds.map((s) => s.id)) : [];
+  const healthOf = new Map(healthRows.map((r) => [r.source_id, r]));
+  const sources = ownFeeds.map((s) => feedHealth(s, (importedBySource.get(s.id) || []).length, editing, nowMs, healthOf.get(s.id)));
 
   for (const fs of familySources) {
     const target = famCalById.get(fs.family_cal_id);
@@ -177,8 +184,8 @@ export async function loadCalendar(db, env, cal, nowMs, { editing = false, refre
         const rows = importedBySource.get(src.id) || [];
         for (const row of rows) events.push(importedEvent(row, src, cal.tz, family));
         health.savedEvents += rows.length;
-        const fh = feedHealth(src, rows.length, false);
-        health.feeds.push({ name: fh.name, status: fh.status, lastOkAt: fh.lastOkAt, error: fh.error, savedEvents: fh.savedEvents });
+        const fh = feedHealth(src, rows.length, false, nowMs);
+        health.feeds.push({ name: fh.name, child: fh.child, status: fh.status, lastOkAt: fh.lastOkAt, error: fh.error, savedEvents: fh.savedEvents, stale: fh.stale });
         if (fh.status === 'error') health.status = 'warning';
       }
     }

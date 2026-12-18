@@ -325,6 +325,7 @@ details.more > * + * { margin-top: 10px; }
 .src-status.ok { color: var(--ok); }
 .src-status.error, .src-status.warning { color: #7a4b00; }
 .src-status.error { background: var(--gold-100); border-radius: 8px; padding: 8px 10px; }
+.src-status.error.dead { background: #fde8e8; color: #7a1414; border: 2px solid #c62828; }
 .src-feeds { font-size: .9375rem; color: var(--muted); display: grid; gap: 2px; padding-left: 4px; }
 
 .recent { display: grid; gap: 8px; }

@@ -208,7 +208,21 @@ function filtersActive() {
   return f.range !== 'upcoming' || f.family !== 'all' || f.child !== 'all';
 }
 
+// Viewers (often grandparents) see no error language: only a quiet line once a team schedule
+// hasn't updated for a day. Editors see the details, and Manage says what to do.
+function staleNotes() {
+  const out = [];
+  const line = (name, child, lastOkAt) => `${child ? `${esc(child)}’s ` : ''}<strong>${esc(name)}</strong> schedule last updated ${esc(state.zone.day(lastOkAt))}. Check with the coach for changes.`;
+  for (const s of state.data.sources) {
+    if (s.kind === 'ical' && s.stale) out.push(line(s.name, s.child, s.lastOkAt));
+    for (const fd of s.feeds || []) if (fd.stale) out.push(line(fd.name, fd.child, fd.lastOkAt));
+  }
+  if (!out.length) return '';
+  return `<div class="notice info" role="status"><ul>${out.map((o) => `<li>${o}</li>`).join('')}</ul></div>`;
+}
+
 function sourceWarnings() {
+  if (!state.data.editing) return staleNotes();
   const out = [];
   for (const s of state.data.sources) {
     if (s.kind === 'ical' && s.status === 'error') {
@@ -375,13 +389,26 @@ function viewPlan() {
     ${email}`;
 }
 
-function statusLine(s, now) {
+const updatedLine = (f, now) => (f.lastOkAt ? `updated ${ago(f.lastOkAt, now)}` : 'waiting for first update');
+
+function statusLine(s, now, editing) {
+  // Viewers see when each schedule last updated, never error wording.
+  if (!editing) {
+    if (s.kind === 'family') {
+      const feeds = (s.feeds || []).map((f) => `<li>${esc(f.name)} — ${updatedLine(f, now)}</li>`).join('');
+      return `<p class="src-status muted">${s.savedEvents} event${s.savedEvents === 1 ? '' : 's'}</p>${feeds ? `<ul class="src-feeds">${feeds}</ul>` : ''}`;
+    }
+    return `<p class="src-status muted">${s.savedEvents} event${s.savedEvents === 1 ? '' : 's'} · ${updatedLine(s, now)}</p>`;
+  }
   if (s.kind === 'family') {
     const feeds = (s.feeds || []).map((f) => `<li>${f.status === 'error' ? '⚠️' : '✓'} ${esc(f.name)} — ${f.status === 'error'
       ? `couldn’t refresh; ${f.savedEvents} saved event${f.savedEvents === 1 ? '' : 's'} shown`
       : f.lastOkAt ? `updated ${ago(f.lastOkAt, now)}` : 'waiting for first update'}</li>`).join('');
     const head = s.status === 'error' ? `⚠️ ${esc(s.error)}` : `${s.savedEvents} event${s.savedEvents === 1 ? '' : 's'} · read live from this family’s calendar`;
     return `<p class="src-status ${s.status}">${head}</p>${feeds ? `<ul class="src-feeds">${feeds}</ul>` : ''}`;
+  }
+  if (s.status === 'error' && s.failKind === 'dead') {
+    return `<p class="src-status error dead" role="alert"><strong>This link stopped working.</strong> New game times aren’t coming through. Copy the calendar link from the team app again and paste it here with Edit. ${esc(s.error)} Showing ${s.savedEvents} saved event${s.savedEvents === 1 ? '' : 's'}${s.lastOkAt ? ` from ${esc(state.zone.stamp(s.lastOkAt))}` : ''}.</p>`;
   }
   if (s.status === 'error') {
     return `<p class="src-status error">⚠️ ${esc(s.error)} Showing ${s.savedEvents} saved event${s.savedEvents === 1 ? '' : 's'}${s.lastOkAt ? ` from ${esc(state.zone.stamp(s.lastOkAt))}` : ''}.</p>`;
@@ -397,7 +424,7 @@ export function sourceList(editing) {
     <div class="source-head"><span class="source-icon" aria-hidden="true">${s.kind === 'family' ? '👪' : '🔗'}</span>
       <div><p class="source-name">${esc(s.name)}</p>
       <p class="small muted">${s.kind === 'family' ? 'Family calendar' : `Team calendar${s.child ? ` · ${esc(s.child)}` : ''}${s.host ? ` · ${esc(s.host)}` : ''}`}</p></div></div>
-    ${statusLine(s, now)}
+    ${statusLine(s, now, editing)}
     ${editing ? `<div class="row">
       <button class="btn small outline" data-action="refresh-source" data-value="${esc(s.id)}">Refresh now</button>
       <button class="btn small outline" data-action="edit-source" data-value="${esc(s.id)}">Edit</button>

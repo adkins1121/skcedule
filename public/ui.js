@@ -88,6 +88,8 @@ export function zoneTools(tz) {
   const dateFmt = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' });
   const timeFmt = new Intl.DateTimeFormat('en-US', { timeZone: tz, hour: 'numeric', minute: '2-digit' });
   const stampFmt = new Intl.DateTimeFormat('en-US', { timeZone: tz, month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  const weekdayFmt = new Intl.DateTimeFormat('en-US', { timeZone: tz, weekday: 'long' });
+  const dayFmt = new Intl.DateTimeFormat('en-US', { timeZone: tz, month: 'long', day: 'numeric' });
   let label = tz;
   try {
     label = new Intl.DateTimeFormat('en-US', { timeZone: tz, timeZoneName: 'long' }).formatToParts(new Date())
@@ -97,6 +99,8 @@ export function zoneTools(tz) {
     date: (ms) => dateFmt.format(new Date(ms)),
     time: (ms) => timeFmt.format(new Date(ms)),
     stamp: (ms) => stampFmt.format(new Date(ms)),
+    // "Tuesday" within the last week, otherwise "December 3".
+    day: (ms, now = Date.now()) => (now - ms < 6 * 86400000 ? weekdayFmt : dayFmt).format(new Date(ms)),
     label,
   };
 }
