@@ -409,6 +409,7 @@ form .btn[type="submit"] { margin-top: 10px; }
 .can-list li { display: flex; gap: 12px; align-items: flex-start; }
 .can-list li > span { flex: none; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font-weight: 800; background: var(--navy-50); color: var(--navy-900); }
 .how-list { list-style: decimal; padding-left: 24px; display: grid; gap: 10px; }
+.ask-list { list-style: disc; padding-left: 24px; display: grid; gap: 8px; }
 .kbd { display: inline-block; border: 2px solid var(--line); border-radius: 6px; padding: 0 6px; font-weight: 700; background: #fff; }
 
 /* ---------- dialog ---------- */
@@ -436,6 +437,11 @@ dialog::backdrop { background: rgba(8, 18, 38, .62); }
 
 .foot { padding: 6px 16px calc(96px + env(safe-area-inset-bottom)); display: flex; flex-wrap: wrap; gap: 4px 18px; justify-content: center; text-align: center; color: var(--muted); }
 .foot p { flex-basis: 100%; }
+.foot a { color: var(--navy-700); font-weight: 650; padding: 10px 4px; min-height: 44px; display: inline-flex; align-items: center; }
+.legal-foot { padding-bottom: calc(32px + env(safe-area-inset-bottom)); }
+.legal { padding-top: 16px; display: grid; gap: 14px; }
+.legal .panel a { color: var(--navy-700); font-weight: 650; }
+.bullets { list-style: disc; padding-left: 22px; display: grid; gap: 8px; }
 
 #toast {
   position: fixed; left: 50%; bottom: calc(86px + env(safe-area-inset-bottom)); transform: translate(-50%, 20px); z-index: 2147483647;
