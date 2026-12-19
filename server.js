@@ -4,6 +4,8 @@
 //   PORT                        port to listen on (Railway sets it)
 //   DATA_DIR                    folder for skedule.db; defaults to the mounted volume, else ./data
 //   RESEND_API_KEY, MAIL_FROM   optional: turn on the weekly email
+//   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, APPLE_CLIENT_ID, APPLE_TEAM_ID, APPLE_KEY_ID, APPLE_PRIVATE_KEY
+//                               optional: "Continue with Google / Apple" for editors (see src/social.js)
 //   SUPPORT_EMAIL               optional: help inbox shown on the Help page (/help)
 //   BACKUP_S3_ENDPOINT, BACKUP_S3_BUCKET, BACKUP_S3_ACCESS_KEY_ID, BACKUP_S3_SECRET_ACCESS_KEY
 //                               optional: also upload the weekly database backup to S3-compatible
@@ -51,6 +53,12 @@ const env = {
   MAIL_FROM: process.env.MAIL_FROM,
   SUPPORT_EMAIL: process.env.SUPPORT_EMAIL,
   MCP_ENABLED: process.env.MCP_ENABLED,
+  GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID,
+  GOOGLE_CLIENT_SECRET: process.env.GOOGLE_CLIENT_SECRET,
+  APPLE_CLIENT_ID: process.env.APPLE_CLIENT_ID,
+  APPLE_TEAM_ID: process.env.APPLE_TEAM_ID,
+  APPLE_KEY_ID: process.env.APPLE_KEY_ID,
+  APPLE_PRIVATE_KEY: process.env.APPLE_PRIVATE_KEY,
   GA_MEASUREMENT_ID: process.env.GA_MEASUREMENT_ID,
   GA_API_SECRET: process.env.GA_API_SECRET,
 };
