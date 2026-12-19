@@ -466,6 +466,11 @@ function viewManage() {
         <button class="btn outline" data-action="new-recovery">${d.hasRecoveryCode ? 'Replace recovery code' : 'Create a recovery code'}</button>
       </div>
     </section>
+    <section class="panel">
+      <h2>Viewing link</h2>
+      <p>If the link reached someone who shouldn’t have it, make a new one. The old link stops working right away.</p>
+      <button class="btn outline" data-action="new-link">Make a new link</button>
+    </section>
     ${linkEmailPanel()}
     ${assistantsPanel()}
     <section class="panel">
