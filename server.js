@@ -4,6 +4,8 @@
 //   PORT                        port to listen on (Railway sets it)
 //   DATA_DIR                    folder for skedule.db; defaults to the mounted volume, else ./data
 //   RESEND_API_KEY, MAIL_FROM   optional: turn on the weekly email
+//   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, APPLE_CLIENT_ID, APPLE_TEAM_ID, APPLE_KEY_ID, APPLE_PRIVATE_KEY
+//                               optional: "Continue with Google / Apple" for editors (see src/social.js)
 //   SUPPORT_EMAIL               optional: help inbox shown on the Help page (/help)
 //   HEALTH_TOKEN                optional: turns on /healthz/deep?token=… for an uptime monitor (docs/monitoring.md)
 //   RESEND_WEBHOOK_SECRET       optional: the Resend webhook's signing secret (whsec_…); turns on
@@ -57,6 +59,12 @@ const env = {
   MAIL_FROM: process.env.MAIL_FROM,
   SUPPORT_EMAIL: process.env.SUPPORT_EMAIL,
   MCP_ENABLED: process.env.MCP_ENABLED,
+  GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID,
+  GOOGLE_CLIENT_SECRET: process.env.GOOGLE_CLIENT_SECRET,
+  APPLE_CLIENT_ID: process.env.APPLE_CLIENT_ID,
+  APPLE_TEAM_ID: process.env.APPLE_TEAM_ID,
+  APPLE_KEY_ID: process.env.APPLE_KEY_ID,
+  APPLE_PRIVATE_KEY: process.env.APPLE_PRIVATE_KEY,
   GA_MEASUREMENT_ID: process.env.GA_MEASUREMENT_ID,
   GA_API_SECRET: process.env.GA_API_SECRET,
   RESEND_WEBHOOK_SECRET: process.env.RESEND_WEBHOOK_SECRET,
