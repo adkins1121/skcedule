@@ -892,6 +892,32 @@ const actions = {
   'change-password': () => showPasswordForm(),
   'new-recovery': () => showRecoveryForm(),
   'link-email': () => (state.data.editing ? showLinkEmailForm() : showUnlock()),
+  'new-link': async (el) => {
+    if (!el.dataset.confirmed) {
+      return confirmDialog('Make a new link?', `The current link stops working right away, for everyone who has it.</p>
+        <ul class="small bullets">
+          <li>Send the new link to the people who should still see the calendar.</li>
+          <li>Anyone who added it to their phone’s calendar will need to add it again.</li>
+          <li>Other phones and computers editing this calendar will need to unlock again.</li>
+          <li>Families who combined this calendar with theirs keep seeing it.</li>
+        </ul><p>`, 'new-link', '', 'Make a new link');
+    }
+    const oldKey = state.route.key;
+    const res = await run(() => api('POST', `${calApi()}/new-link`, { confirm: true }), { reload: false });
+    if (!res) return;
+    store.set('recent', store.get('recent', []).filter((r) => r.key !== oldKey));
+    // Wait for the dialog's close event, which empties it, before the share sheet reuses it.
+    const dlg = $('#dialog');
+    if (dlg.open) {
+      await new Promise((resolve) => { dlg.addEventListener('close', resolve, { once: true }); closeDialog(); });
+    }
+    history.replaceState({}, '', `/c/${res.key}#manage`);
+    await onRoute();
+    if (state.data) {
+      showShare();
+      toast('New link made. The old one no longer works.');
+    }
+  },
   'remove-link-email': (el) => {
     if (!el.dataset.confirmed) {
       return confirmDialog('Remove the email address?', 'skcedule will no longer be able to email you this calendar’s link. Nothing else changes.', 'remove-link-email', '', 'Remove the address');

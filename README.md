@@ -21,7 +21,7 @@ npm run dev          # http://127.0.0.1:8787  (the local database sets itself up
 ## Check it
 
 ```sh
-npm test                                              # 128 server tests (node:test, in-memory SQLite)
+npm test                                              # 133 server tests (node:test, in-memory SQLite)
 BASE=http://127.0.0.1:8787 node scripts/e2e.mjs       # 21 browser journeys (24 with MCP=1 against a server started with MCP_ENABLED=1) (needs Playwright + npm run dev)
 BASE=http://127.0.0.1:8787 KEY=<calendar key> node scripts/a11y.mjs   # axe-core scan of 27 screens
 ```
@@ -80,6 +80,13 @@ Each provider appears only once its variables are set. The flow uses PKCE, a sin
 expires in 10 minutes, and a nonce. The ID token comes straight from the provider's token endpoint, and
 its issuer, audience, expiry, nonce and `email_verified` are checked. A match hands the page a one-time
 token in the URL fragment, the same way email sign-in links do.
+
+## Making a new viewing link
+
+Manage → "Viewing link" → **Make a new link** replaces the calendar's viewing key, for when a link
+reached someone it shouldn't. The old link, its subscription feeds and editing sessions stop working at
+once; the editor who asked stays signed in on the new link, and the share sheet opens with it. Families
+that combined this calendar keep seeing it (they store its id, not its key). Limited to 5 a day per calendar.
 
 ## Help page
 

@@ -402,6 +402,24 @@ async function api(request, env, url, method, ctx) {
     return json({ ok: true }, 200, { 'set-cookie': await createSession(db, cal, nowMs) });
   }
 
+  // "Make a new link": replaces the viewing key, so the old link (and anything built on it) stops
+  // working at once. Editing sessions are tied to the old key's path, so they end too; the editor
+  // who asked gets a fresh one. Families that combined this calendar keep it (they store its id).
+  if (sub === 'new-link' && method === 'POST') {
+    requireEdit();
+    if (body.confirm !== true) throw new HttpError(400, 'Confirm that the old link should stop working.');
+    await limitAction(db, `newlink:${cal.id}`, 5, 86400000, nowMs, 'A new link was made several times today. Try again tomorrow.');
+    const newKey = randomToken(16);
+    await db.batch([
+      db.prepare('UPDATE calendars SET view_key = ?, updated_at = ? WHERE id = ?').bind(newKey, nowMs, cal.id),
+      db.prepare('DELETE FROM sessions WHERE cal_id = ?').bind(cal.id),
+      db.prepare('DELETE FROM signin_links WHERE cal_id = ?').bind(cal.id),
+    ]);
+    return json({ ok: true, key: newKey }, 200, {
+      'set-cookie': await createSession(db, { ...cal, view_key: newKey }, nowMs),
+    });
+  }
+
   if (sub === 'lock' && method === 'POST') {
     await endSession(db, request);
     return json({ ok: true }, 200, { 'set-cookie': sessionCookie(cal.view_key, '', 0) });
