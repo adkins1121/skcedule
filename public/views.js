@@ -524,11 +524,12 @@ function linkEmailPanel() {
   if (!saved && !d.emailEnabled) return '';
   let body;
   if (!saved) {
-    body = `<p>Save an email address and skcedule can send you this calendar’s link if you ever lose it.</p>
+    body = `<p>Save an email address and skcedule can send you this calendar’s link if you ever lose it, or a sign-in link when you forget the password.</p>
       <button class="btn outline" data-action="link-email">Save an email address</button>`;
   } else {
     body = `${saved.confirmed
-      ? `<p>If this calendar’s link is ever lost, it can be sent to <strong>${esc(saved.email)}</strong>. Choose “Lost your link?” on the skcedule home page.</p>`
+      ? `<p>If this calendar’s link is ever lost, it can be sent to <strong>${esc(saved.email)}</strong>. Choose “Lost your link?” on the skcedule home page.</p>
+        <p>Forgot the password? Choose Unlock editing, then “Email me a sign-in link”.</p>`
       : `<div class="notice warn"><p class="notice-title">One more step</p>
         <p>Open the email sent to <strong>${esc(saved.email)}</strong> and confirm the address. The link can’t be sent there until you do.</p></div>`}
       <div class="stack">
@@ -537,9 +538,9 @@ function linkEmailPanel() {
       </div>`;
   }
   return `<section class="panel">
-      <h2>If you lose the link</h2>
+      <h2>If you lose the link or password</h2>
       ${body}
-      <p class="small muted">The address is used only to send this calendar’s link. Viewers never see it.</p>
+      <p class="small muted">The address is used only to send this calendar’s link and sign-in links. Viewers never see it.</p>
     </section>`;
 }
 

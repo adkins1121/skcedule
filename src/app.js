@@ -22,6 +22,7 @@ import { localDate, addDays, weekdayOf } from './time.js';
 import {
   mailEnabled, supportEmail, requestSubscription, tokenInfo, confirmSubscription, unsubscribe, normalizeEmail,
   linkEmailInfo, saveLinkEmail, removeLinkEmail, confirmLinkEmail, sendCalendarLinks,
+  hasSignInEmail, sendSignInLink, useSignInLink,
 } from './mail.js';
 
 import {
@@ -328,6 +329,8 @@ async function api(request, env, url, method, ctx) {
       plans,
       nextPlanSunday: nextPlanSunday(nowMs, cal.tz),
       emailEnabled: mailEnabled(env),
+      // Whether "Email me a sign-in link" can work here. Says only that an address is saved, never which.
+      signInByEmail: mailEnabled(env) && await hasSignInEmail(db, cal),
       maxSources: MAX_SOURCES,
       // Claude / ChatGPT connections, for Manage. Only editors see them.
       assistants: editing && mcpEnabled(env) ? { address: `${url.origin}/mcp`, connections: await listConnections(db, cal.id, nowMs) } : undefined,
@@ -368,6 +371,26 @@ async function api(request, env, url, method, ctx) {
     if (!(await verifyPassword(cal, body.password))) {
       await recordFailedAttempt(db, cal.id, ip, nowMs);
       throw new HttpError(401, 'That password didn’t match. Check it and try again, or use Forgot password.');
+    }
+    await clearFailedAttempts(db, cal.id, ip);
+    return json({ ok: true }, 200, { 'set-cookie': await createSession(db, cal, nowMs) });
+  }
+
+  // "Email me a sign-in link": goes only to the confirmed address; the reply is the same either way.
+  if (sub === 'signin-link' && method === 'POST') {
+    if (!mailEnabled(env)) throw new HttpError(503, 'Email isn’t available yet.');
+    await limitAction(db, `signinreq:${ip}`, 10, 3600000, nowMs, 'Too many requests from this connection. Try again in an hour.');
+    const work = sendSignInLink(db, env, cal, url.origin, nowMs).catch((err) => console.error('sign-in email failed', err));
+    if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(work);
+    else await work;
+    return json({ ok: true });
+  }
+
+  if (sub === 'signin' && method === 'POST') {
+    await assertAttemptAllowed(db, cal.id, ip, nowMs);
+    if (!(await useSignInLink(db, cal, body.token, nowMs))) {
+      await recordFailedAttempt(db, cal.id, ip, nowMs);
+      throw new HttpError(410, 'This sign-in link has expired or was already used. Ask for a new one from Unlock editing.');
     }
     await clearFailedAttempts(db, cal.id, ip);
     return json({ ok: true }, 200, { 'set-cookie': await createSession(db, cal, nowMs) });
