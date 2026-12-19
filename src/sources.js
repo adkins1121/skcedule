@@ -10,6 +10,18 @@ const MAX_BYTES = 3 * 1024 * 1024;
 const FETCH_TIMEOUT_MS = 8000;
 const MAX_REDIRECTS = 4;
 const MAX_REFRESH_PER_REQUEST = 8;
+const BACKGROUND_BATCH = 200;                  // feeds refreshed per background run, at most
+const BACKGROUND_CONCURRENCY = 4;              // fetched a few at a time, so one slow feed can't block the rest
+
+// What kind of failure a feed refresh hit, so a dead link isn't treated like a slow server.
+//   dead:  the link itself is wrong (signed in, not found, not a calendar). A parent must paste a new one.
+//   flaky: the team app is slow or down, or DNS failed. Usually fixes itself.
+function feedError(status, message, kind) {
+  const err = new HttpError(status, message);
+  err.kind = kind;
+  return err;
+}
+export const failureKind = (err) => (err && (err.kind === 'dead' || err.kind === 'flaky') ? err.kind : 'flaky');
 
 export function importWindow(nowMs) {
   const end = new Date(nowMs);
@@ -95,25 +107,25 @@ async function dohLookup(host, fetchImpl) {
 export async function assertPublicUrl(url, env) {
   const host = url.hostname;
   if (blockedHostname(host)) {
-    throw new HttpError(400, 'That address isn’t a public calendar link.');
+    throw feedError(400, 'That address isn’t a public calendar link.', 'dead');
   }
   if (/^\d+\.\d+\.\d+\.\d+$/.test(host) || host.startsWith('[')) return;
   let addrs;
   try {
     addrs = env.resolveHost ? await env.resolveHost(host) : await dohLookup(host, env.fetchImpl || fetch);
   } catch {
-    throw new HttpError(502, 'Couldn’t check that address right now. Try again in a minute.');
+    throw feedError(502, 'Couldn’t check that address right now. Try again in a minute.', 'flaky');
   }
-  if (!addrs.length) throw new HttpError(400, 'Couldn’t find that web address. Check the link and try again.');
-  if (addrs.some(isPrivateAddress)) throw new HttpError(400, 'That address isn’t a public calendar link.');
+  if (!addrs.length) throw feedError(400, 'Couldn’t find that web address. Check the link and try again.', 'flaky');
+  if (addrs.some(isPrivateAddress)) throw feedError(400, 'That address isn’t a public calendar link.', 'dead');
 }
 
 async function readCapped(res) {
   const declared = Number(res.headers.get('content-length') || 0);
-  if (declared > MAX_BYTES) throw new HttpError(400, 'That calendar has too many events to add. Look in the team app for a link to just one team or season.');
+  if (declared > MAX_BYTES) throw feedError(400, 'That calendar has too many events to add. Look in the team app for a link to just one team or season.', 'dead');
   if (!res.body || !res.body.getReader) {
     const text = await res.text();
-    if (text.length > MAX_BYTES) throw new HttpError(400, 'That calendar has too many events to add. Look in the team app for a link to just one team or season.');
+    if (text.length > MAX_BYTES) throw feedError(400, 'That calendar has too many events to add. Look in the team app for a link to just one team or season.', 'dead');
     return text;
   }
   const reader = res.body.getReader();
@@ -125,7 +137,7 @@ async function readCapped(res) {
     total += value.length;
     if (total > MAX_BYTES) {
       await reader.cancel();
-      throw new HttpError(400, 'That calendar has too many events to add. Look in the team app for a link to just one team or season.');
+      throw feedError(400, 'That calendar has too many events to add. Look in the team app for a link to just one team or season.', 'dead');
     }
     chunks.push(value);
   }
@@ -154,26 +166,35 @@ export async function fetchFeedText(urlInput, env) {
         },
       });
     } catch {
-      throw new HttpError(502, 'The team’s calendar didn’t answer. It may be down for a bit. Try again in a few minutes.');
+      throw feedError(502, 'The team’s calendar didn’t answer. It may be down for a bit. Try again in a few minutes.', 'flaky');
     } finally {
       clearTimeout(timer);
     }
     if ([301, 302, 303, 307, 308].includes(res.status)) {
       const loc = res.headers.get('location');
-      if (!loc) throw new HttpError(502, 'The calendar link redirected nowhere.');
-      url = normalizeFeedUrl(new URL(loc, url).toString());
+      if (!loc) throw feedError(502, 'The calendar link redirected nowhere.', 'dead');
+      try {
+        url = normalizeFeedUrl(new URL(loc, url).toString());
+      } catch (err) {
+        err.kind = 'dead';
+        throw err;
+      }
       continue;
     }
     if (res.status === 401 || res.status === 403) {
-      throw new HttpError(400, 'That calendar needs a sign-in. Use the public “subscribe” or iCal link from the team app instead.');
+      throw feedError(400, 'That calendar needs a sign-in. Use the public “subscribe” or iCal link from the team app instead.', 'dead');
     }
     if (res.status === 404 || res.status === 410) {
-      throw new HttpError(400, 'That calendar link wasn’t found. Copy it again from the team app.');
+      throw feedError(400, 'That calendar link wasn’t found. Copy it again from the team app.', 'dead');
     }
-    if (!res.ok) throw new HttpError(502, `The team’s calendar sent back an error (${res.status}). Copy the link again from the team app. If it still fails, try again later.`);
+    if (!res.ok) {
+      // 5xx, 408 and 429 are the team app having a bad moment; any other 4xx means the link is wrong.
+      const flaky = res.status >= 500 || res.status === 408 || res.status === 429;
+      throw feedError(502, `The team’s calendar sent back an error (${res.status}). Copy the link again from the team app. If it still fails, try again later.`, flaky ? 'flaky' : 'dead');
+    }
     return readCapped(res);
   }
-  throw new HttpError(400, 'That link keeps sending us somewhere else. Copy the calendar link again from the team app.');
+  throw feedError(400, 'That link keeps sending us somewhere else. Copy the calendar link again from the team app.', 'dead');
 }
 
 // Fetch + parse. Throws HttpError with a user-facing message on any problem.
@@ -182,7 +203,7 @@ export async function loadFeed(url, env, defaultTz, nowMs) {
   try {
     return parseIcs(text, { defaultTz, ...importWindow(nowMs), max: MAX_SOURCE_EVENTS });
   } catch {
-    throw new HttpError(400, 'That link didn’t return a calendar. Look for an iCal or “Subscribe” link, usually ending in .ics.');
+    throw feedError(400, 'That link didn’t return a calendar. Look for an iCal or “Subscribe” link, usually ending in .ics.', 'dead');
   }
 }
 
@@ -204,9 +225,37 @@ export function saveEventsStatements(db, sourceId, events) {
   return stmts;
 }
 
+// Upcoming events in a parsed feed (ends now or later), for spotting a feed that suddenly goes empty.
+function upcomingCount(events, nowMs) {
+  const today = new Date(nowMs).toISOString().slice(0, 10);
+  return events.filter((e) => (e.allDay ? (e.endDate || e.date) >= today : (e.endMs ?? e.startMs ?? 0) >= nowMs)).length;
+}
+
+const EMPTY_AFTER = 5; // a feed that had this many upcoming events and now has none is "suspicious empty"
+
+// Statement that records a good refresh. If the owner was told the feed broke, the
+// "working again" note is queued for the next background run.
+export function healthOkStatement(db, sourceId, upcoming, nowMs) {
+  return db.prepare(
+    `INSERT INTO source_health (source_id, fail_count, last_event_count) VALUES (?1, 0, ?2)
+     ON CONFLICT (source_id) DO UPDATE SET
+       fail_kind = NULL, fail_count = 0, first_fail_at = NULL,
+       fixed_pending = CASE WHEN notified_at IS NOT NULL THEN 1 ELSE fixed_pending END,
+       empty_since = CASE
+         WHEN ?2 = 0 AND last_event_count >= ${EMPTY_AFTER} THEN COALESCE(empty_since, ?3)
+         WHEN ?2 = 0 THEN empty_since
+         ELSE NULL END,
+       last_event_count = ?2`,
+  ).bind(sourceId, upcoming, nowMs);
+}
+
+// Statement that forgets a feed's health, used when a parent pastes a new link: the old link's
+// problem is solved by hand, so no "working again" note is sent.
+export const healthResetStatement = (db, sourceId) => db.prepare('DELETE FROM source_health WHERE source_id = ?').bind(sourceId);
+
 /**
- * Refresh one iCal source. A failure keeps the cached events and records the error.
- * Returns { ok, error? }.
+ * Refresh one iCal source. A failure keeps the cached events and records the error and its kind.
+ * Returns { ok, kind?, error? }.
  */
 export async function refreshSource(db, env, source, defaultTz, nowMs) {
   await db.prepare('UPDATE sources SET last_attempt_at = ? WHERE id = ?').bind(nowMs, source.id).run();
@@ -215,12 +264,21 @@ export async function refreshSource(db, env, source, defaultTz, nowMs) {
     await db.batch([
       ...saveEventsStatements(db, source.id, feed.events),
       db.prepare('UPDATE sources SET last_ok_at = ?, last_error = NULL WHERE id = ?').bind(nowMs, source.id),
+      healthOkStatement(db, source.id, upcomingCount(feed.events, nowMs), nowMs),
     ]);
     return { ok: true };
   } catch (err) {
     const message = err instanceof HttpError ? err.message : 'The calendar couldn’t be refreshed.';
-    await db.prepare('UPDATE sources SET last_error = ? WHERE id = ?').bind(message, source.id).run();
-    return { ok: false, error: message };
+    const kind = failureKind(err);
+    await db.batch([
+      db.prepare('UPDATE sources SET last_error = ? WHERE id = ?').bind(message, source.id),
+      db.prepare(
+        `INSERT INTO source_health (source_id, fail_kind, fail_count, first_fail_at) VALUES (?1, ?2, 1, ?3)
+         ON CONFLICT (source_id) DO UPDATE SET
+           fail_kind = ?2, fail_count = fail_count + 1, first_fail_at = COALESCE(first_fail_at, ?3), fixed_pending = 0`,
+      ).bind(source.id, kind, nowMs),
+    ]);
+    return { ok: false, kind, error: message };
   }
 }
 
@@ -233,6 +291,30 @@ export async function refreshDue(db, env, entries, nowMs) {
   if (!due.length) return 0;
   await Promise.all(due.map(({ source, tz }) => refreshSource(db, env, source, tz, nowMs)));
   return due.length;
+}
+
+/**
+ * Background refresh: every team feed that is due, whether or not anyone opened the calendar.
+ * Stalest first, at most BACKGROUND_BATCH per run, a few at a time. Each fetch has its own
+ * timeout, so one slow feed holds up only its own slot.
+ */
+export async function refreshAllDue(db, env, nowMs, { limit = BACKGROUND_BATCH, concurrency = BACKGROUND_CONCURRENCY } = {}) {
+  const due = (await db.prepare(
+    `SELECT s.*, c.tz AS cal_tz FROM sources s JOIN calendars c ON c.id = s.cal_id
+     WHERE s.kind = 'ical' AND (s.last_attempt_at IS NULL OR s.last_attempt_at <= ?)
+     ORDER BY COALESCE(s.last_attempt_at, 0) LIMIT ?`,
+  ).bind(nowMs - REFRESH_MS, limit).all()).results || [];
+  const summary = { checked: due.length, ok: 0, dead: 0, flaky: 0 };
+  let next = 0;
+  const worker = async () => {
+    while (next < due.length) {
+      const source = due[next++];
+      const r = await refreshSource(db, env, source, source.cal_tz, nowMs);
+      summary[r.ok ? 'ok' : r.kind]++;
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(concurrency, due.length) }, worker));
+  return summary;
 }
 
 // Pull a viewing key out of a pasted skedule link (page link, feed link or bare key).

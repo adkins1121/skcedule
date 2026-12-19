@@ -7,6 +7,9 @@
 //   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, APPLE_CLIENT_ID, APPLE_TEAM_ID, APPLE_KEY_ID, APPLE_PRIVATE_KEY
 //                               optional: "Continue with Google / Apple" for editors (see src/social.js)
 //   SUPPORT_EMAIL               optional: help inbox shown on the Help page (/help)
+//   HEALTH_TOKEN                optional: turns on /healthz/deep?token=… for an uptime monitor (docs/monitoring.md)
+//   RESEND_WEBHOOK_SECRET       optional: the Resend webhook's signing secret (whsec_…); turns on
+//                               POST /api/mail/events, so bounced and complained addresses stop getting mail
 //   BACKUP_S3_ENDPOINT, BACKUP_S3_BUCKET, BACKUP_S3_ACCESS_KEY_ID, BACKUP_S3_SECRET_ACCESS_KEY
 //                               optional: also upload the weekly database backup to S3-compatible
 //                               storage such as Cloudflare R2 (BACKUP_S3_REGION defaults to auto)
@@ -19,7 +22,10 @@ import { fileURLToPath } from 'node:url';
 import { handleRequest } from './src/app.js';
 import { embeddedAssets } from './src/static.js';
 import { SqliteD1 } from './src/sqlite-d1.js';
-import { mailEnabled, runWeeklyEmail } from './src/mail.js';
+import { mailEnabled, runWeeklyEmail, runFeedNotices } from './src/mail.js';
+import { refreshAllDue } from './src/sources.js';
+import { deepHealth, ErrorWindow } from './src/health.js';
+import { timingSafeEqual } from 'node:crypto';
 import { analyticsEnabled } from './src/analytics.js';
 import { isMediaPath, serveMedia } from './src/media.js';
 import { backupDue, offsiteConfig, runBackup } from './src/backup.js';
@@ -61,7 +67,17 @@ const env = {
   APPLE_PRIVATE_KEY: process.env.APPLE_PRIVATE_KEY,
   GA_MEASUREMENT_ID: process.env.GA_MEASUREMENT_ID,
   GA_API_SECRET: process.env.GA_API_SECRET,
+  RESEND_WEBHOOK_SECRET: process.env.RESEND_WEBHOOK_SECRET,
 };
+
+// What /healthz/deep looks at. Kept in memory; a restart starts it fresh.
+const health = { startedAt: Date.now(), errors: new ErrorWindow(), lastFeedTickAt: null, lastWeeklyEmail: null };
+const healthToken = process.env.HEALTH_TOKEN || '';
+function tokenMatches(given) {
+  const a = Buffer.from(String(given || ''));
+  const b = Buffer.from(healthToken);
+  return healthToken.length >= 16 && a.length === b.length && timingSafeEqual(a, b);
+}
 const ctx = { waitUntil: (p) => Promise.resolve(p).catch((err) => console.error('background task failed', err)) };
 
 const MAX_BODY = 256 * 1024;
@@ -129,6 +145,18 @@ const server = createServer(async (req, res) => {
       res.end('ok');
       return;
     }
+    if (req.url.startsWith('/healthz/deep')) {
+      const token = new URL(req.url, 'http://x').searchParams.get('token');
+      if (!tokenMatches(token)) {
+        res.writeHead(404, { 'content-type': 'text/plain', 'cache-control': 'no-store' });
+        res.end('not found');
+        return;
+      }
+      const report = await deepHealth(db, health, Date.now());
+      res.writeHead(report.ok ? 200 : 503, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+      res.end(JSON.stringify(report));
+      return;
+    }
     if (canonical && req.headers.host && req.headers.host.toLowerCase() !== canonical.host) {
       const safe = req.method === 'GET' || req.method === 'HEAD';
       res.writeHead(safe ? 302 : 307, { location: canonical.origin + req.url, 'cache-control': 'no-store' });
@@ -139,14 +167,18 @@ const server = createServer(async (req, res) => {
       await serveMedia(req, res, mediaDir);
       return;
     }
-    await send(res, await handleRequest(await toRequest(req), env, ctx));
+    const response = await handleRequest(await toRequest(req), env, ctx);
+    // The app answers its own unexpected errors with a 500; count those for /healthz/deep too.
+    if (response.status === 500) health.errors.add(Date.now());
+    await send(res, response);
   } catch (err) {
     if (err instanceof TooLarge) {
       res.writeHead(413, { 'content-type': 'application/json; charset=utf-8', connection: 'close' });
       res.end(JSON.stringify({ error: 'That is too much text to save at once.' }));
       return;
     }
-    console.error('request failed', req.method, req.url, err);
+    health.errors.add(Date.now());
+    console.error('request failed', req.method, req.url.replace(/\?.*$/, ''), err);
     if (!res.headersSent) res.writeHead(500, { 'content-type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify({ error: 'Something went wrong. Please try again.' }));
   }
@@ -164,7 +196,9 @@ async function weeklyEmailTick() {
   if (mailRunning || !publicOrigin || !mailEnabled(env)) return;
   mailRunning = true;
   try {
-    console.log('weekly email run', JSON.stringify(await runWeeklyEmail(env, Date.now(), publicOrigin)));
+    const summary = await runWeeklyEmail(env, Date.now(), publicOrigin);
+    if (summary.sent || summary.failed) health.lastWeeklyEmail = { sent: summary.sent, failed: summary.failed };
+    console.log('weekly email run', JSON.stringify(summary));
   } catch (err) {
     console.error('weekly email run failed', err);
   } finally {
@@ -182,6 +216,29 @@ const purgeTimer = setInterval(() => {
 purgeTimer.unref();
 mailTimer.unref();
 setTimeout(weeklyEmailTick, 60 * 1000).unref();
+
+// Team feeds: every 15 minutes, refresh each feed that is due, whether or not anyone opened the
+// calendar, then email owners about feeds that stopped (or started) working.
+let feedRunning = false;
+async function feedTick() {
+  if (feedRunning) return;
+  feedRunning = true;
+  try {
+    const refreshed = await refreshAllDue(db, env, Date.now());
+    const notices = publicOrigin ? await runFeedNotices(env, Date.now(), publicOrigin) : null;
+    health.lastFeedTickAt = Date.now();
+    if (refreshed.checked || notices?.broken || notices?.fixed || notices?.failed) {
+      console.log('feed refresh', JSON.stringify({ ...refreshed, notices }));
+    }
+  } catch (err) {
+    console.error('feed refresh failed', err);
+  } finally {
+    feedRunning = false;
+  }
+}
+const feedTimer = setInterval(feedTick, 15 * 60 * 1000);
+feedTimer.unref();
+setTimeout(feedTick, 3 * 60 * 1000).unref();
 
 // Weekly backup: checked hourly; a copy is written when the newest one is a week old.
 let backupRunning = false;

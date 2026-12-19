@@ -10,13 +10,14 @@ import {
 import { expandRepeat } from './repeat.js';
 import { eventFields, insertEvents, updateEventRow, setEventCancelled } from './events.js';
 import {
-  normalizeFeedUrl, loadFeed, saveEventsStatements, refreshSource, extractViewKey,
+  normalizeFeedUrl, loadFeed, saveEventsStatements, refreshSource, extractViewKey, healthResetStatement,
   MAX_SOURCES, MANUAL_RETRY_MS,
 } from './sources.js';
 import { loadCalendar, publicEvent } from './resolve.js';
 import { buildIcs } from './ics.js';
 import { buildPlan, planText, planSundays, nextPlanSunday } from './plan.js';
 import { analyticsEnabled, sendHit } from './analytics.js';
+import { handleMailEvent } from './mailevents.js';
 import { localDate, addDays, weekdayOf } from './time.js';
 import {
   mailEnabled, supportEmail, requestSubscription, tokenInfo, confirmSubscription, unsubscribe, normalizeEmail,
@@ -173,6 +174,12 @@ async function api(request, env, url, method, ctx) {
   const nowMs = nowOf(env);
   const parts = url.pathname.slice(5).split('/').filter(Boolean);
   const mutating = method !== 'GET' && method !== 'HEAD';
+
+  // Resend's delivery webhook: server to server, signed, with its own raw-body check.
+  if (parts[0] === 'mail' && parts[1] === 'events' && parts.length === 2) {
+    if (method !== 'POST') throw new HttpError(405, 'Method not allowed.');
+    return handleMailEvent(request, env, nowMs);
+  }
 
   if (mutating) {
     // Same-origin only: browsers attach Origin to cross-site writes.
@@ -562,6 +569,7 @@ async function api(request, env, url, method, ctx) {
         db.prepare('UPDATE sources SET name = ?, child = ?, url = ?, last_attempt_at = ?, last_ok_at = ?, last_error = NULL WHERE id = ?')
           .bind(name, child, newUrl, nowMs, nowMs, source.id),
         ...saveEventsStatements(db, source.id, feed.events),
+        healthResetStatement(db, source.id),
       ]);
       return json({ ok: true, replaced: true, imported: feed.events.length });
     }
@@ -570,6 +578,7 @@ async function api(request, env, url, method, ctx) {
       await db.batch([
         db.prepare('DELETE FROM source_events WHERE source_id = ?').bind(source.id),
         db.prepare('DELETE FROM sources WHERE id = ?').bind(source.id),
+        healthResetStatement(db, source.id),
       ]);
       return json({ ok: true });
     }

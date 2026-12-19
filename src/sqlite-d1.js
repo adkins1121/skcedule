@@ -17,9 +17,12 @@ class Statement {
   async all() {
     return { results: this.owner.statement(this.sql).all(...this.args) };
   }
-  async run() {
+  runSync() {
     const info = this.owner.statement(this.sql).run(...this.args);
     return { meta: { changes: Number(info.changes) } };
+  }
+  async run() {
+    return this.runSync();
   }
 }
 
@@ -46,12 +49,13 @@ export class SqliteD1 {
   prepare(sql) {
     return new Statement(this, sql);
   }
-  // Statements run synchronously, so nothing else can interleave inside the transaction.
+  // Statements run synchronously, with no await between BEGIN and COMMIT, so another batch
+  // (for example a second feed refreshing at the same time) can't interleave inside the transaction.
   async batch(stmts) {
     this.raw.exec('BEGIN');
     try {
       const out = [];
-      for (const s of stmts) out.push(await s.run());
+      for (const s of stmts) out.push(s.runSync());
       this.raw.exec('COMMIT');
       return out;
     } catch (err) {

@@ -23,7 +23,14 @@ function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
+export async function isSuppressed(db, email) {
+  if (!db) return false;
+  return !!(await db.prepare('SELECT 1 AS x FROM mail_suppressions WHERE email = ?').bind(String(email).toLowerCase()).first());
+}
+
+// Returns false, without sending, for an address that bounced or complained before.
 async function send(env, { to, subject, html, text, idempotencyKey, headers }) {
+  if (await isSuppressed(env.DB, to)) return false;
   const fetchImpl = env.fetchImpl || fetch;
   const res = await fetchImpl('https://api.resend.com/emails', {
     method: 'POST',
@@ -279,6 +286,115 @@ export async function sendCalendarLinks(db, env, email, origin, nowMs) {
       + list.map((c) => `<p><strong>${esc(c.name)}</strong><br><a href="${esc(c.url)}">${esc(c.url)}</a></p>`).join('')
       + `<p>${esc(how)}</p><p>If you didn’t ask for this, you can ignore it. Nothing has changed.</p>`,
   });
+}
+
+// ---- Team feed problems ----
+// When a team link stops working, the calendar's confirmed owner address gets one email, and one
+// short "working again" note once it recovers. Viewers are never emailed about it.
+
+const HOUR_MS = 60 * 60 * 1000;
+export const FLAKY_NOTICE_MS = 6 * HOUR_MS; // a slow or down team app gets this long to come back
+export const DEAD_NOTICE_TRIES = 2;         // a dead link must fail this many refreshes in a row
+
+const PROVIDERS = [
+  [/(^|\.)teamsnap\.com$/, 'TeamSnap'],
+  [/(^|\.)(gc\.com|gamechanger\.(io|com))$/, 'GameChanger'],
+  [/(^|\.)(sportsengine|sportngin)\.com$/, 'SportsEngine'],
+  [/(^|\.)leagueapps\.com$/, 'LeagueApps'],
+  [/(^|\.)heja\.(io|app|com)$/, 'Heja'],
+  [/(^|\.)playmetrics\.com$/, 'PlayMetrics'],
+  [/(^|\.)google\.com$/, 'Google Calendar'],
+];
+
+export function providerName(url) {
+  let host = '';
+  try { host = new URL(url).hostname.toLowerCase(); } catch { /* keep generic */ }
+  const hit = PROVIDERS.find(([re]) => re.test(host));
+  return hit ? hit[1] : '';
+}
+
+function feedLabel(row) {
+  return row.child ? `${row.child}’s ${row.name}` : row.name;
+}
+
+export function feedBrokenEmail(row, manageUrl) {
+  const provider = providerName(row.url);
+  const what = `The ${provider ? `${provider} ` : 'team calendar '}link for ${feedLabel(row)}`;
+  const dead = row.fail_kind === 'dead';
+  const lead = dead
+    ? `${what} stopped working, so new game times aren’t coming through to “${row.cal_name}”.`
+    : `${what} hasn’t answered for several hours, so new game times may not be coming through to “${row.cal_name}”.`;
+  const ask = dead
+    ? 'Open Manage and paste the link again from the team app. It takes a minute.'
+    : 'This usually fixes itself. If it isn’t working by tomorrow, open Manage and paste the link again from the team app.';
+  const keep = 'Everything already on the calendar is still there. We’ll email once more when it’s working again.';
+  return {
+    subject: `${row.cal_name}: the ${feedLabel(row)} schedule stopped updating`,
+    text: `${lead}\n\n${ask}\n${manageUrl}\n\n${keep}`,
+    html: `<p>${esc(lead)}</p><p>${esc(ask)}</p>`
+      + `<p><a href="${esc(manageUrl)}" style="display:inline-block;padding:10px 16px;background:#1d3a6b;color:#fff;border-radius:8px;text-decoration:none;font-weight:700">Open Manage</a></p>`
+      + `<p>${esc(keep)}</p>`,
+  };
+}
+
+export function feedFixedEmail(row, liveUrl) {
+  const line = `Good news: the ${feedLabel(row)} schedule on “${row.cal_name}” is updating again. New game times are coming through.`;
+  return {
+    subject: `${row.cal_name}: the ${feedLabel(row)} schedule is working again`,
+    text: `${line}\n\n${liveUrl}`,
+    html: `<p>${esc(line)}</p><p><a href="${esc(liveUrl)}">Open the calendar</a></p>`,
+  };
+}
+
+const FEED_ROW_SQL = `SELECT h.*, s.name, s.child, s.url, s.cal_id, c.name AS cal_name, c.view_key, l.email
+  FROM source_health h
+  JOIN sources s ON s.id = h.source_id
+  JOIN calendars c ON c.id = s.cal_id
+  JOIN link_emails l ON l.cal_id = s.cal_id AND l.status = 'active'`;
+
+/**
+ * Send the feed-problem and feed-fixed emails that are due. Each is marked only after the
+ * provider accepts it, so a failed send retries on the next run.
+ */
+export async function runFeedNotices(env, nowMs, origin) {
+  const summary = { enabled: mailEnabled(env), broken: 0, fixed: 0, failed: 0 };
+  if (!summary.enabled) return summary;
+  const db = env.DB;
+
+  const broken = (await db.prepare(
+    `${FEED_ROW_SQL} WHERE h.notified_at IS NULL AND h.fail_count > 0
+       AND ((h.fail_kind = 'dead' AND h.fail_count >= ?) OR h.first_fail_at <= ?)`,
+  ).bind(DEAD_NOTICE_TRIES, nowMs - FLAKY_NOTICE_MS).all()).results || [];
+  for (const row of broken) {
+    const msg = feedBrokenEmail(row, `${origin}/c/${row.view_key}#manage`);
+    let ok = false;
+    try {
+      ok = await send(env, { to: row.email, idempotencyKey: `feed-broken-${row.source_id}-${row.first_fail_at}`, ...msg });
+    } catch { ok = false; }
+    if (ok) {
+      await db.prepare('UPDATE source_health SET notified_at = ? WHERE source_id = ?').bind(nowMs, row.source_id).run();
+      summary.broken++;
+    } else summary.failed++;
+  }
+
+  const fixed = (await db.prepare(`${FEED_ROW_SQL} WHERE h.fixed_pending = 1`).all()).results || [];
+  for (const row of fixed) {
+    const msg = feedFixedEmail(row, `${origin}/c/${row.view_key}`);
+    let ok = false;
+    try {
+      ok = await send(env, { to: row.email, idempotencyKey: `feed-fixed-${row.source_id}-${row.notified_at}`, ...msg });
+    } catch { ok = false; }
+    if (ok) {
+      await db.prepare('UPDATE source_health SET notified_at = NULL, fixed_pending = 0 WHERE source_id = ?').bind(row.source_id).run();
+      summary.fixed++;
+    } else summary.failed++;
+  }
+  // A recovered feed whose calendar no longer has a confirmed address: nothing to send, so just clear it.
+  await db.prepare(
+    `UPDATE source_health SET notified_at = NULL, fixed_pending = 0 WHERE fixed_pending = 1 AND source_id NOT IN (
+       SELECT s.id FROM sources s JOIN link_emails l ON l.cal_id = s.cal_id AND l.status = 'active')`,
+  ).run();
+  return summary;
 }
 
 // ---- email sign-in links for editors ----
